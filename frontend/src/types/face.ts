@@ -174,6 +174,27 @@ export type RecognitionState =
 
 export type MonthlySummaryMetricKey = 'work_units' | 'late_hours' | 'absent_days'
 
+export interface MonthlyTimesheet {
+  month: string
+  employees: {
+    employee_id: string
+    name: string
+    work_units: number
+    late_minutes: number
+    early_leave_minutes: number
+    leave_days: number | null
+  }[]
+}
+
+export interface EmployeeTimesheet {
+  month: string
+  days: (Pick<AttendanceRecord, 'attendance_date' | 'arrived_at' | 'departed_at'> & {
+    late_minutes: number | null
+    early_leave_minutes: number | null
+    work_units: number | null
+  })[]
+}
+
 export interface PersonalMonthlyMetric {
   key: MonthlySummaryMetricKey
   label: string

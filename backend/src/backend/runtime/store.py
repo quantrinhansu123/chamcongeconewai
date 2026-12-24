@@ -172,21 +172,23 @@ class SqliteStore:
             ).fetchone()
             return dict(row) if row else None
 
-    def list_attendance_range(self, start: str, end: str, limit: int, *, employee_id: str | None = None) -> list[dict]:
+    def list_attendance_range(
+        self, start: str, end: str, limit: int, *, employee_id: str | None = None, offset: int = 0
+    ) -> list[dict]:
         with self.connection() as db:
             if employee_id is not None:
                 rows = db.execute(
                     "SELECT attendance_date,employee_id,arrived_at,departed_at FROM attendance "
                     "WHERE employee_id=? AND attendance_date>=? AND attendance_date<=? "
-                    "ORDER BY attendance_date DESC, arrived_at DESC LIMIT ?",
-                    (employee_id, start, end, limit),
+                    "ORDER BY attendance_date DESC, arrived_at DESC LIMIT ? OFFSET ?",
+                    (employee_id, start, end, limit, offset),
                 )
             else:
                 rows = db.execute(
                     "SELECT attendance_date,employee_id,arrived_at,departed_at FROM attendance "
                     "WHERE attendance_date>=? AND attendance_date<=? "
-                    "ORDER BY attendance_date DESC, arrived_at DESC, employee_id LIMIT ?",
-                    (start, end, limit),
+                    "ORDER BY attendance_date DESC, arrived_at DESC, employee_id LIMIT ? OFFSET ?",
+                    (start, end, limit, offset),
                 )
             return [dict(row) for row in rows]
 

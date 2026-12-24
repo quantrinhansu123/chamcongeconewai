@@ -507,50 +507,136 @@ class AttendanceApplication:
     def personal_attendance_records(self, session: PersonalSession, start: str, end: str, limit: int):
         return self.attendance_records(start, end, limit, employee_id=session.employee_id)
 
+    @staticmethod
+    def _month_range(today: date, month: str | None):
+        selected = month or f"{today.year:04d}-{today.month:02d}"
+        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected):
+            raise AppError("invalid_month", "Tháng tổng hợp không hợp lệ (định dạng YYYY-MM).", 422)
+        year, month_num = map(int, selected.split("-"))
+        if year == 0:
+            raise AppError("invalid_month", "Tháng tổng hợp không hợp lệ (định dạng YYYY-MM).", 422)
+        start_date = date(year, month_num, 1)
+        month_end = date(year, month_num, calendar.monthrange(year, month_num)[1])
+        if start_date > today:
+            raise AppError("future_month", "Không thể xem tổng hợp cho tháng trong tương lai.", 422)
+        return selected, start_date, min(month_end, today)
+
     def personal_monthly_summary(self, session: PersonalSession, month: str | None = None):
+        now = self._timesheet_now()
+        selected, start_date, end_date = self._month_range(now.date(), month)
+        rows = self.store.list_attendance_range(
+            start_date.isoformat(), end_date.isoformat(), 501, employee_id=session.employee_id
+        )
+        rows = [row for row in rows if row["employee_id"] == session.employee_id]
+        employee = self._snapshot_employee(session.employee_id)
+        if employee is None:
+            raise AppError(
+                "personal_session_expired", "Phiên nhận diện đã hết hạn. Vui lòng quét khuôn mặt lại.", 401
+            )
+        return self._monthly_summary(employee, rows, selected, start_date, end_date, now)
+
+    def _timesheet_now(self):
+        now = self.clock()
+        tz = ZoneInfo(self.settings.timezone)
+        return now.replace(tzinfo=tz) if now.tzinfo is None else now.astimezone(tz)
+
+    def monthly_timesheet(self, month: str | None = None):
+        now = self._timesheet_now()
+        selected, start, end = self._month_range(now.date(), month)
+        employees = self.gallery.snapshot().employees
+        by_employee: dict[str, list[dict]] = {}
+        page_size = 500
+        offset = 0
+        while employees:
+            rows = self.store.list_attendance_range(
+                start.isoformat(), end.isoformat(), page_size, offset=offset
+            )
+            for row in rows:
+                by_employee.setdefault(row["employee_id"], []).append(row)
+            if len(rows) < page_size:
+                break
+            offset += len(rows)
+        result = []
+        for employee in employees:
+            employee_id = employee["employee_id"]
+            summary = self._monthly_summary(employee, by_employee.get(employee_id, []), selected, start, end, now)
+            result.append(dict(
+                employee_id=employee_id,
+                name=employee["name"],
+                work_units=summary["work_units"],
+                late_minutes=summary["late_minutes"],
+                early_leave_minutes=summary["early_leave_minutes"],
+                leave_days=None,
+            ))
+        return dict(month=selected, employees=result)
+
+    def timesheet_employee(self, employee_id: str, month: str | None):
+        selected, start, end = self._month_range(self._timesheet_now().date(), month)
+        if self._snapshot_employee(employee_id) is None:
+            raise AppError("employee_not_found", "Không tìm thấy nhân viên.", 404)
+        rows = self.store.list_attendance_range(start.isoformat(), end.isoformat(), 31, employee_id=employee_id)
+        days = []
+        for row in rows:
+            if row["employee_id"] != employee_id:
+                continue
+            day = date.fromisoformat(str(row["attendance_date"]))
+            late, early, work = self._daily_work(day, row)
+            days.append(dict(
+                attendance_date=day,
+                arrived_at=row["arrived_at"],
+                departed_at=row.get("departed_at"),
+                late_minutes=late,
+                early_leave_minutes=early,
+                work_units=self._work_units(work) if work is not None else None,
+            ))
+        return dict(month=selected, days=days)
+
+    def _shift_bounds(self, day: date) -> tuple[time, time] | None:
+        if day.weekday() == 6:
+            return None
+        if day.weekday() == 5:
+            return time.fromisoformat(self.settings.saturday_start), time.fromisoformat(self.settings.saturday_end)
+        return time.fromisoformat(self.settings.workday_start), time.fromisoformat(self.settings.workday_end)
+
+    @staticmethod
+    def _work_units(minutes: int) -> float:
+        return float((Decimal(minutes) / Decimal(480)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+    def _daily_work(self, day: date, row: dict) -> tuple[int | None, int | None, int | None]:
+        shift = self._shift_bounds(day)
+        if shift is None:
+            return None, None, None
+        tz = ZoneInfo(self.settings.timezone)
+
+        def parse_punch(value: str) -> datetime:
+            parsed = datetime.fromisoformat(value).replace(microsecond=0)
+            return parsed.replace(tzinfo=tz) if parsed.tzinfo is None else parsed.astimezone(tz)
+
+        def ceil_minutes(seconds: float) -> int:
+            return max(0, (int(seconds) + 59) // 60)
+
+        arrived = parse_punch(str(row["arrived_at"]))
+        late = ceil_minutes((arrived - datetime.combine(day, shift[0], tzinfo=tz)).total_seconds())
+        if not row.get("departed_at"):
+            return late, None, 0
+        departed = parse_punch(str(row["departed_at"]))
+        early = ceil_minutes((datetime.combine(day, shift[1], tzinfo=tz) - departed).total_seconds())
+        return late, early, max(0, (240 if day.weekday() == 5 else 480) - late - early)
+
+    def _monthly_summary(self, employee, rows, selected, start_date, end_date, now):
         tz = ZoneInfo(self.settings.timezone)
 
         def in_zone(value: datetime) -> datetime:
             return value.replace(tzinfo=tz) if value.tzinfo is None else value.astimezone(tz)
 
-        now = in_zone(self.clock())
+        now = in_zone(now)
         today = now.date()
         now_time = now.time()
-        selected = month or f"{today.year:04d}-{today.month:02d}"
-        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected):
-            raise AppError("invalid_month", "Tháng tổng hợp không hợp lệ (định dạng YYYY-MM).", 422)
-        year, month_num = map(int, selected.split("-"))
-        start_date = date(year, month_num, 1)
-        month_end = date(year, month_num, calendar.monthrange(year, month_num)[1])
-        if start_date > today:
-            raise AppError("future_month", "Không thể xem tổng hợp cho tháng trong tương lai.", 422)
-        end_date = min(month_end, today)
-
-        rows = self.store.list_attendance_range(
-            start_date.isoformat(), end_date.isoformat(), 501, employee_id=session.employee_id
-        )
-        rows = [row for row in rows if row["employee_id"] == session.employee_id]
         truncated = len(rows) > 500
         rows = rows[:500]
         by_day: dict[date, dict] = {}
         for row in rows:
             by_day.setdefault(date.fromisoformat(str(row["attendance_date"])), row)
-
-        weekday_start = time.fromisoformat(self.settings.workday_start)
-        weekday_end = time.fromisoformat(self.settings.workday_end)
-        sat_start = time.fromisoformat(self.settings.saturday_start)
-        sat_end = time.fromisoformat(self.settings.saturday_end)
-
-        def shift_bounds(day: date) -> tuple[time, time] | None:
-            weekday = day.weekday()
-            if weekday == 6:
-                return None
-            if weekday == 5:
-                return (sat_start, sat_end)
-            return (weekday_start, weekday_end)
-
-        def ceil_minutes(delta_seconds: int) -> int:
-            return (delta_seconds + 59) // 60 if delta_seconds > 0 else 0
 
         completed_days = sum(1 for row in by_day.values() if row.get("departed_at"))
         incomplete_days = len(by_day) - completed_days
@@ -563,38 +649,26 @@ class AttendanceApplication:
         early_leave_minutes = 0
         total_work_480 = 0
         for day, row in by_day.items():
-            shift = shift_bounds(day)
-            if shift is None:
+            day_late_min, day_early_min, work = self._daily_work(day, row)
+            if day_late_min is None:
                 sunday_recorded_days += 1
                 continue
-            arrived_dt = in_zone(datetime.fromisoformat(str(row["arrived_at"]))).replace(microsecond=0)
-            shift_start_dt = datetime.combine(day, shift[0], tzinfo=tz)
-            shift_end_dt = datetime.combine(day, shift[1], tzinfo=tz)
-            day_late_min = ceil_minutes(int((arrived_dt - shift_start_dt).total_seconds()))
             if day_late_min > 0:
                 late_days += 1
                 late_minutes += day_late_min
-            if row.get("departed_at"):
+            if day_early_min is not None:
                 is_saturday = day.weekday() == 5
                 if is_saturday:
                     half_workdays += 1
                 else:
                     full_workdays += 1
-                departed_dt = in_zone(datetime.fromisoformat(str(row["departed_at"]))).replace(microsecond=0)
-                day_early_min = ceil_minutes(int((shift_end_dt - departed_dt).total_seconds()))
                 if day_early_min > 0:
                     early_leave_days += 1
                     early_leave_minutes += day_early_min
-                base_480 = 240 if is_saturday else 480
-                total_work_480 += max(0, base_480 - day_late_min - day_early_min)
+            total_work_480 += work or 0
         late_seconds = late_minutes * 60
-        work_units = float((Decimal(total_work_480) / Decimal(480)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        work_units = self._work_units(total_work_480)
 
-        employee = self._snapshot_employee(session.employee_id)
-        if employee is None:
-            raise AppError(
-                "personal_session_expired", "Phiên nhận diện đã hết hạn. Vui lòng quét khuôn mặt lại.", 401
-            )
         created_dt: datetime | None = None
         raw_created = employee.get("created_at")
         if isinstance(raw_created, str) and raw_created.strip():
@@ -609,7 +683,7 @@ class AttendanceApplication:
             employee_created_date: date | None = created_dt.date()
             created_first_day = employee_created_date
             if created_first_day not in by_day:
-                created_shift = shift_bounds(created_first_day)
+                created_shift = self._shift_bounds(created_first_day)
                 if created_shift is not None and created_dt.time() > created_shift[1]:
                     created_first_day = created_first_day + timedelta(days=1)
             candidate_start = max(start_date, created_first_day)
@@ -621,7 +695,7 @@ class AttendanceApplication:
         if end_date < today:
             candidate_end = end_date
         else:
-            today_shift = shift_bounds(today)
+            today_shift = self._shift_bounds(today)
             if today_shift is None:
                 candidate_end = today - timedelta(days=1)
             elif now_time > today_shift[1]:

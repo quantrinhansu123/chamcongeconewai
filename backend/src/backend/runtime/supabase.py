@@ -104,7 +104,7 @@ class SupabaseStore:
             raise unavailable()
         return rows[0] if rows else None
 
-    def list_attendance_range(self, start, end, limit, *, employee_id=None):
+    def list_attendance_range(self, start, end, limit, *, employee_id=None, offset=0):
         params = [
             ("select", "attendance_date,employee_id,arrived_at,departed_at"),
             ("attendance_date", f"gte.{start}"),
@@ -114,6 +114,8 @@ class SupabaseStore:
         ]
         if employee_id is not None:
             params.append(("employee_id", f"eq.{employee_id}"))
+        if offset:
+            params.append(("offset", str(offset)))
         rows = self._call("GET", "attendance", params=params)
         if not isinstance(rows, list):
             raise unavailable()

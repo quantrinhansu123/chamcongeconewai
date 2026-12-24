@@ -892,15 +892,19 @@ test('anti-spoofing stops identification cleanly and top admin header + mobile d
       ['Danh sách nhân sự', '/danh_sach_nhan_su'],
       ['Chấm công', '/cham_cong'],
     ]
+    await adminPage.getByRole('button', { name: 'Khu vực quản trị', exact: true }).click()
+    const adminLabels = await headerNav.getByRole('link').allInnerTexts()
     for (const [label, path] of tabs) {
-      await adminPage.getByRole('button', { name: 'Khu vực quản trị', exact: true }).click()
       await headerNav.getByText(label, { exact: true }).click()
       await adminPage.getByRole('heading', { name: label, exact: true, level: 1 }).waitFor()
       assert.equal(new URL(adminPage.url()).pathname, path)
-      assert.deepEqual(await headerNav.getByRole('link').allInnerTexts(), [label])
+      assert.deepEqual(await headerNav.getByRole('link').allInnerTexts(), adminLabels)
       assert.equal(await adminPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
     }
 
+    await adminPage.goBack()
+    assert.deepEqual(await headerNav.getByRole('link').allInnerTexts(), adminLabels)
+    await adminPage.goForward()
     await adminPage.goto(new URL('/danh_sach_nhan_su', PREVIEW_URL).href)
     await adminPage.getByRole('heading', { name: 'Danh sách nhân sự', exact: true, level: 1 }).waitFor()
     await adminPage.reload()
@@ -1121,11 +1125,11 @@ test('opens directly into kiosk view without login, enforces small admin auth fl
     assert.equal(await page.locator('.header-logout-button').isVisible(), true)
 
     await page.setViewportSize({ width: 390, height: 844 })
-    assert.equal(await page.getByRole('button', { name: 'Mở menu', exact: true }).count(), 0)
-    assert.equal(await page.getByRole('button', { name: 'Khu vực quản trị', exact: true }).isVisible(), true)
+    assert.equal(await page.getByRole('button', { name: 'Mở menu', exact: true }).isVisible(), true)
     assert.equal(await page.locator('.header-logout-button').isVisible(), true)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
-    await page.getByRole('button', { name: 'Khu vực quản trị', exact: true }).click()
+    await page.getByRole('button', { name: 'Mở menu', exact: true }).click()
+    await page.locator('.app-sidebar').getByText('Danh sách chấm công', { exact: true }).click()
     await page.getByRole('heading', { name: 'Danh sách chấm công', exact: true, level: 1 }).waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
     await page.screenshot({ path: 'node_modules/.cache/personal-summary-preview/admin-records-390.png', fullPage: true })

@@ -1,6 +1,6 @@
 import type {
   AttendanceRecords, BatchIdentifyResponse, BatchPunchItemPayload, BatchPunchResponse,
-  EmployeeAttendance, EmployeeCreated, IdentifyResponse, IdentifyStatus,
+  EmployeeAttendance, EmployeeCreated, EmployeeTimesheet, IdentifyResponse, IdentifyStatus, MonthlyTimesheet,
   PersonalMonthlySummaryResponse, PersonalSessionProfile, PunchAction, RecognitionResponse, RequestStatus, Session,
 } from '../types/face'
 import type { EnrollmentValidation, PoseId, QualityPolicy } from '../enrollment/types'
@@ -70,6 +70,12 @@ export const getEnrollmentPolicy = (signal?: AbortSignal) => request<QualityPoli
 export const getEmployees = (signal?: AbortSignal) => request<EmployeeAttendance[]>('/api/employees', { signal })
 export const getAttendanceRecords = (start: string, end: string, signal?: AbortSignal) =>
   request<AttendanceRecords>(`/api/attendance/records?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`, { signal })
+export const getMonthlyTimesheet = (month: string, signal?: AbortSignal) =>
+  request<MonthlyTimesheet>(`/api/attendance/timesheet?month=${encodeURIComponent(month)}`, { signal })
+export const getEmployeeTimesheet = (employeeId: string, month: string, signal?: AbortSignal) => {
+  const query = new URLSearchParams({ employee_id: employeeId, month })
+  return request<EmployeeTimesheet>(`/api/attendance/timesheet/employee?${query}`, { signal })
+}
 export const getRequestStatus = (id: string, signal?: AbortSignal) => request<RequestStatus>(`/api/recognition-requests/${encodeURIComponent(id)}`, { signal })
 
 const personalHeaders = (token: string) => ({ 'X-Employee-Session': token })

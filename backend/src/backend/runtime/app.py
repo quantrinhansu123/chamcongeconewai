@@ -26,9 +26,11 @@ from .schemas import (
     BatchPunchResponse,
     EmployeeAttendance,
     EmployeeCreated,
+    EmployeeTimesheet,
     IdentifyResponse,
     IdentifyStatus,
     LogoutResponse,
+    MonthlyTimesheet,
     PersonalPunchRequest,
     PersonalMonthlySummary,
     PersonalSessionProfile,
@@ -382,6 +384,18 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
     ):
         start, end = date_range(current.clock().date(), start, end)
         return current.attendance_records(start.isoformat(), end.isoformat(), 500)
+
+    @application.get("/api/attendance/timesheet", dependencies=[Depends(admin)], response_model=MonthlyTimesheet)
+    def monthly_timesheet(current: Annotated[AttendanceApplication, Depends(core)], month: str | None = None):
+        return current.monthly_timesheet(month)
+
+    @application.get(
+        "/api/attendance/timesheet/employee", dependencies=[Depends(admin)], response_model=EmployeeTimesheet
+    )
+    def employee_timesheet(
+        current: Annotated[AttendanceApplication, Depends(core)], employee_id: str, month: str | None = None
+    ):
+        return current.timesheet_employee(employee_id, month)
 
     @application.post("/api/employees", status_code=201, dependencies=[Depends(admin)], response_model=EmployeeCreated)
     def enroll(

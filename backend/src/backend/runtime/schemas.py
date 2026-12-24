@@ -146,6 +146,34 @@ class PersonalMonthlySummary(PublicModel):
     truncated: bool
 
 
+class MonthlyTimesheetEmployee(PublicModel):
+    employee_id: str
+    name: str
+    work_units: float
+    late_minutes: int
+    early_leave_minutes: int
+    leave_days: float | None
+
+
+class MonthlyTimesheet(PublicModel):
+    month: str
+    employees: list[MonthlyTimesheetEmployee]
+
+
+class TimesheetDay(PublicModel):
+    attendance_date: date
+    arrived_at: datetime
+    departed_at: datetime | None
+    late_minutes: int | None
+    early_leave_minutes: int | None
+    work_units: float | None
+
+
+class EmployeeTimesheet(PublicModel):
+    month: str
+    days: list[TimesheetDay]
+
+
 class PersonalPunchRequest(PublicModel):
     request_id: UUID
     action: Literal["in", "out"]

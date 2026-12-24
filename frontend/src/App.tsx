@@ -7,33 +7,41 @@ import {
 import { ArrowLeft, Locked, Logout } from '@carbon/icons-react'
 import { AttendanceTab } from './components/AttendanceTab'
 import { AttendanceRecordsList } from './components/AttendanceRecordsList'
+import { MonthlyTimesheet } from './components/MonthlyTimesheet'
 import { PersonnelList } from './components/PersonnelList'
 import { EnrollmentTab } from './components/EnrollmentTab'
 import { SessionGate, type SessionControls } from './components/SessionGate'
 import type { EmployeeAttendance, Session } from './types/face'
 import './App.css'
 
-type ActiveTab = 'enrollment' | 'attendance' | 'records' | 'personnel'
-const ADMIN_TABS: ActiveTab[] = ['attendance', 'records', 'enrollment', 'personnel']
+type ActiveTab = 'enrollment' | 'attendance' | 'records' | 'timesheet' | 'personnel'
+const ADMIN_TABS: ActiveTab[] = ['attendance', 'records', 'timesheet', 'enrollment', 'personnel']
 const TAB_PATHS: Record<ActiveTab, string> = {
   attendance: '/cham_cong',
   records: '/danh_sach_cham_cong',
+  timesheet: '/bang_cong',
   enrollment: '/dang_ky_nhan_vien',
   personnel: '/danh_sach_nhan_su',
 }
 const ADMIN_PATH = '/quan_tri'
 
 const readPath = () => window.location.pathname.replace(/\/+$/, '') || '/'
+const readNavigation = () => ({
+  path: readPath(),
+  adminNavigation: window.history.state?.attendlyAdminNavigation === true,
+})
 
 const TITLES: Record<ActiveTab, string> = {
   attendance: 'Chấm công',
   records: 'Danh sách chấm công',
+  timesheet: 'Bảng công',
   enrollment: 'Đăng ký nhân viên',
   personnel: 'Danh sách nhân sự',
 }
 const INTROS: Record<ActiveTab, string> = {
   attendance: 'Camera luôn bật tự động nhận diện khuôn mặt; chi tiết chấm công hiện ngay bên phải để xác nhận vào/ra.',
   records: 'Xem toàn bộ các lượt chấm công đã lưu theo ngày.',
+  timesheet: 'Tổng hợp công theo tháng cho từng nhân viên.',
   enrollment: 'Thêm hồ sơ khuôn mặt để nhân viên bắt đầu chấm công.',
   personnel: 'Nhân viên đã đăng ký trong hệ thống.',
 }
@@ -47,7 +55,7 @@ function App() {
 }
 
 function Workspace({ session, controls }: { session: Session; controls: SessionControls }) {
-  const [path, setPath] = useState(readPath)
+  const [{ path, adminNavigation }, setNavigation] = useState(readNavigation)
   const [menuOpen, setMenuOpen] = useState(false)
   const [editing, setEditing] = useState<EmployeeAttendance | null>(null)
   const [adminModalOpen, setAdminModalOpen] = useState(false)
@@ -57,10 +65,11 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
   const adminTriggerRef = useRef<HTMLElement | null>(null)
   const isAdmin = session.role === 'admin'
   const adminHome = isAdmin && path === ADMIN_PATH
+  const showAdminTabs = isAdmin && (adminHome || adminNavigation)
   const requestedTab = ADMIN_TABS.find(tab => TAB_PATHS[tab] === path)
   const effectiveTab: ActiveTab = adminHome ? 'records' : isAdmin ? requestedTab ?? 'attendance' : 'attendance'
   const effectivePath = adminHome ? ADMIN_PATH : TAB_PATHS[effectiveTab]
-  const visibleTabs = adminHome ? ADMIN_TABS : [effectiveTab]
+  const visibleTabs = showAdminTabs ? ADMIN_TABS : [effectiveTab]
   const title = TITLES[effectiveTab]
 
   useEffect(() => {
@@ -71,7 +80,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
 
   useEffect(() => {
     const onPopState = () => {
-      setPath(readPath())
+      setNavigation(readNavigation())
       setMenuOpen(false)
       setEditing(null)
     }
@@ -88,9 +97,14 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [menuOpen])
 
-  const navigateTo = (nextPath: string, employee: EmployeeAttendance | null = null) => {
-    if (window.location.pathname !== nextPath) window.history.pushState(null, '', nextPath)
-    setPath(nextPath)
+  const navigateTo = (nextPath: string, employee: EmployeeAttendance | null = null, keepAdminTabs = showAdminTabs) => {
+    const state = keepAdminTabs || nextPath === ADMIN_PATH ? { attendlyAdminNavigation: true } : null
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(state, '', nextPath)
+    } else {
+      window.history.replaceState(state, '')
+    }
+    setNavigation(readNavigation())
     setMenuOpen(false)
     setEditing(employee)
   }
@@ -128,7 +142,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
   }
 
   const handleLogout = async () => {
-    navigate('attendance')
+    navigateTo(TAB_PATHS.attendance, null, false)
     await controls.logout()
   }
 
@@ -136,7 +150,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
     <div className="app-shell">
       <Header aria-label="Việt Nhật IPT" className="app-header">
         <SkipToContent href="#main-content">Đến nội dung chính</SkipToContent>
-        {adminHome ? (
+        {showAdminTabs ? (
           <HeaderMenuButton
             aria-label={menuOpen ? 'Đóng menu' : 'Mở menu'}
             isActive={menuOpen}
@@ -167,7 +181,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
         ) : null}
         <HeaderGlobalBar className="header-global-bar">
           <span className="header-timezone">Giờ Việt Nam · UTC+7</span>
-          {isAdmin && !adminHome ? (
+          {isAdmin && !showAdminTabs ? (
             <Button kind="ghost" size="sm" type="button" onClick={() => navigateTo(ADMIN_PATH)}>
               Khu vực quản trị
             </Button>
@@ -202,7 +216,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
             )
           ) : null}
         </HeaderGlobalBar>
-        {adminHome ? (
+        {showAdminTabs ? (
           <SideNav
             aria-label="Điều hướng chính"
             isPersistent={false}
@@ -295,6 +309,8 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                 <EnrollmentTab employee={editing} onEnrolled={() => navigate('attendance')} />
               ) : isAdmin && effectiveTab === 'records' ? (
                 <AttendanceRecordsList canChooseDates />
+              ) : isAdmin && effectiveTab === 'timesheet' ? (
+                <MonthlyTimesheet />
               ) : isAdmin && effectiveTab === 'personnel' ? (
                 <PersonnelList
                   onReenroll={employee => navigateTo(TAB_PATHS.enrollment, employee)}
