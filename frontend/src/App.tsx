@@ -148,7 +148,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
 
   return (
     <div className="app-shell">
-      <Header aria-label="Việt Nhật IPT" className="app-header">
+      <Header aria-label="ECO" className="app-header">
         <SkipToContent href="#main-content">Đến nội dung chính</SkipToContent>
         {showAdminTabs ? (
           <HeaderMenuButton
@@ -158,7 +158,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
           />
         ) : null}
         <div className="header-brand">
-          <img className="header-logo" src="/brand-viet-nhat.jpg" alt="Việt Nhật IPT" />
+          <img className="header-logo" src="/eco-logo.png" width="52" height="52" alt="ECO" />
         </div>
         {isAdmin ? (
           <HeaderNavigation aria-label="Điều hướng chính">
@@ -257,7 +257,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
               <div className="attendance-page-head">
                 <h1 id="page-title">{title}</h1>
                 <div className="attendance-page-meta">
-                  <span className="page-label">Việt Nhật IPT / Nhân sự</span>
+                  <span className="page-label">ECO / Nhân sự</span>
                 </div>
               </div>
             ) : (
@@ -283,7 +283,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                     <h1 id="page-title">{title}</h1>
                     <p className="intro-copy">{INTROS[effectiveTab]}</p>
                   </div>
-                  <span className="page-label">Việt Nhật IPT / Nhân sự</span>
+                  <span className="page-label">ECO / Nhân sự</span>
                 </section>
               </>
             )}

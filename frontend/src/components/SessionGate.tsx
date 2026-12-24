@@ -162,7 +162,7 @@ export function SessionGate({
   return (
     <main className="session-gate">
       <form onSubmit={event => void login(event)}>
-        <img className="login-logo" src="/brand-viet-nhat.jpg" alt="Việt Nhật IPT" />
+        <img className="login-logo" src="/eco-logo.png" width="108" height="108" alt="ECO" />
         <h1>Truy cập trạm chấm công</h1>
         <p>Nhập mã trạm hoặc mã quản trị do người vận hành cung cấp.</p>
         <PasswordInput
