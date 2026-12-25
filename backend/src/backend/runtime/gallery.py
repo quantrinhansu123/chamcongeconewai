@@ -34,13 +34,19 @@ class Gallery:
             person_ids, template_person_idx = [], []
             person_map: dict[str, int] = {}
             for employee in records:
-                templates = templates_for(employee, self.vision.model_id)
+                active = employee.get("active", True)
+                templates = templates_for(employee, self.vision.model_id) if active and employee.get("enrolled", True) else []
                 # Preserve only internal scheduling/public metadata in the snapshot's employee list (never biometric vectors).
                 employees.append(
                     {
                         "employee_id": employee["employee_id"],
                         "name": employee["name"],
                         "compatible": bool(templates),
+                        "active": active,
+                        "eco_code": employee.get("eco_code"),
+                        "enrolled": employee.get("enrolled", True),
+                        "hire_date": employee.get("hire_date"),
+                        "termination_date": employee.get("termination_date"),
                         "created_at": employee.get("created_at"),
                     }
                 )
@@ -168,6 +174,7 @@ class Gallery:
                 arrived_at=by_person.get(employee["employee_id"], {}).get("arrived_at"),
                 departed_at=by_person.get(employee["employee_id"], {}).get("departed_at"),
                 requires_reenrollment=not employee["compatible"],
+                **({"eco_code": employee["eco_code"]} if employee.get("eco_code") else {}),
             )
-            for employee in self.snapshot().employees
+            for employee in self.snapshot().employees if employee["active"]
         ]

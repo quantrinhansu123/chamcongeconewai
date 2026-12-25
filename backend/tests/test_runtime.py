@@ -87,6 +87,38 @@ class RuntimeTests(unittest.TestCase):
             files={"image": ("frame.jpg", b"fake", "image/jpeg")},
         )
 
+    def test_eco_station_review_permissions_and_expiring_ticket(self):
+        from unittest.mock import Mock
+        from backend.runtime.supabase import SupabaseStore
+        self.client.__exit__(None, None, None)
+        self.client = self.start(replace(self.settings, admin_key="a"*32, kiosk_key="k"*32))
+        core = self.client.app.state.core
+        review = "/api/attendance/timesheet/review?employee_id=A&month=2026-11"
+        change = dict(revision=0, work_days=3, leave_days=1, overtime_hours=1.5,
+                      late_minutes=10, early_leave_minutes=0, note="", approved=True)
+        self.assertEqual(self.client.post("/api/stations", json={"label":"HN"}).status_code, 401)
+        self.client.headers["Authorization"] = "Bearer " + "k"*32
+        self.assertEqual(self.client.post(review, json=change).status_code, 403)
+        fake = Mock(spec=SupabaseStore)
+        with patch.object(core, "store", fake):
+            self.client.headers["Authorization"] = "Bearer " + "a"*32
+            fake._call.return_value = [{"id":3}]
+            token = self.client.post("/api/stations", json={"label":"HCM"}).json()["token"]
+            self.assertNotIn(token, str(fake._call.call_args))
+            self.client.headers["Authorization"] = "Bearer " + token
+            self.assertEqual(self.client.get("/api/session").json()["role"], "kiosk")
+            self.assertEqual(self.client.get("/api/stations").status_code,403)
+            fake._call.return_value = []
+            self.assertEqual(self.client.get("/api/session").status_code,401)
+            self.client.headers["Authorization"] = "Bearer " + "a"*32
+            self.assertEqual(self.client.post(review,json={**change,"work_days":31}).status_code,422)
+            fake._call.return_value = {"id":1,"approved":True}
+            self.assertTrue(self.client.post(review,json=change).json()["approved"])
+            self.assertEqual(fake._call.call_args.kwargs["payload"]["p_revision"],0)
+            fake._call.return_value = None
+            self.assertEqual(self.client.post("/api/eco/face",headers={"x-eco-ticket":"f"*64},
+                             files={"image": ("test.jpg",b"img","image/jpeg")}).status_code,403)
+
     def test_custom_employee_code_and_validation(self):
         def register(code, name):
             return self.client.post("/api/employees", data={"name": name, "consent": "true", "employee_code": code}, files={"image": ("test.jpg", b"fake", "image/jpeg")})

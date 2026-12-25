@@ -918,3 +918,16 @@
     flex-basis: 48px;
   }
 }
+
+.eco-review, .eco-stations { display: grid; gap: 1rem; margin-block: 1rem; }
+.eco-review > div, .eco-stations > div { display:flex; flex-wrap:wrap; align-items:end; gap:0.75rem; }
+.eco-review > div > .cds--form-item { flex:1 1 8.5rem; min-width:0; }
+.eco-stations > div { justify-content: space-between; }
+.eco-stations > div > .cds--form-item { flex:1 1 15rem; }
+
+.eco-review, .eco-stations {
+  --cds-button-primary: #146c46;
+  --cds-button-primary-hover: #105536;
+  --cds-button-primary-active: #0d442c;
+  --cds-focus: #146c46;
+}

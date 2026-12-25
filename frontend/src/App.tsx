@@ -8,6 +8,7 @@ import { ArrowLeft, Locked, Logout } from '@carbon/icons-react'
 import { AttendanceTab } from './components/AttendanceTab'
 import { AttendanceRecordsList } from './components/AttendanceRecordsList'
 import { MonthlyTimesheet } from './components/MonthlyTimesheet'
+import { Stations } from './components/Stations'
 import { PersonnelList } from './components/PersonnelList'
 import { EnrollmentTab } from './components/EnrollmentTab'
 import { SessionGate, type SessionControls } from './components/SessionGate'
@@ -312,10 +313,13 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
               ) : isAdmin && effectiveTab === 'timesheet' ? (
                 <MonthlyTimesheet />
               ) : isAdmin && effectiveTab === 'personnel' ? (
+                <>
+                <Stations />
                 <PersonnelList
                   onReenroll={employee => navigateTo(TAB_PATHS.enrollment, employee)}
                   onRequestAdminLogin={session.authentication_required ? openAdminModal : undefined}
                 />
+                </>
               ) : (
                 <AttendanceTab key={session.role} onEnroll={isAdmin ? () => navigate('enrollment') : undefined} />
               )}

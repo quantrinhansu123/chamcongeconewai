@@ -50,7 +50,7 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
 
   const search = query.trim().toLocaleLowerCase('vi-VN')
   const visible = useMemo(
-    () => employees.filter(employee => `${employee.name} ${employee.employee_id}`.toLocaleLowerCase('vi-VN').includes(search)),
+    () => employees.filter(employee => `${employee.name} ${employee.employee_id} ${employee.eco_code ?? ''}`.toLocaleLowerCase('vi-VN').includes(search)),
     [employees, search],
   )
 
@@ -112,7 +112,9 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
             <TableBody>
               {visible.map(employee => (
                 <TableRow key={employee.employee_id}>
-                  <TableCell data-label="Mã NV">{employee.employee_id}</TableCell>
+                  <TableCell data-label="Mã NV">{employee.eco_code ?? employee.employee_id}
+                    {employee.eco_code && employee.eco_code !== employee.employee_id && <small> · AI {employee.employee_id}</small>}
+                  </TableCell>
                   <TableCell data-label="Họ và tên">{employee.name}</TableCell>
                   <TableCell data-label="Khuôn mặt">
                     {employee.requires_reenrollment

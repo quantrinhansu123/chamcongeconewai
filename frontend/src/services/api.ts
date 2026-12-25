@@ -7,7 +7,12 @@ import type { EnrollmentValidation, PoseId, QualityPolicy } from '../enrollment/
 
 const API_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 const KEY = 'attendly.access-key'
-export const getAccessKey = () => sessionStorage.getItem(KEY) ?? ''
+const DEVICE = 'eco.station'
+export const getAccessKey = () => sessionStorage.getItem(KEY) || localStorage.getItem(DEVICE) || ''
+export function clearExpiredKey() {
+  if (sessionStorage.getItem(KEY)) sessionStorage.removeItem(KEY)
+  else localStorage.removeItem(DEVICE)
+}
 export const setAccessKey = (key: string) => key ? sessionStorage.setItem(KEY, key) : sessionStorage.removeItem(KEY)
 
 export class ApiError extends Error {
@@ -165,3 +170,24 @@ export function recognizeFrame(image: Blob, requestId: string, action: PunchActi
   body.append('action', action)
   return request<RecognitionResponse>('/api/recognize', { method: 'POST', body, signal })
 }
+
+export type Station = { id: number; label: string; created_at: string }
+const jsonPost = (data: unknown) => ({
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+})
+export const listStations = () => request<Station[]>('/api/stations')
+export async function registerStation(label: string) {
+  const device = await request<{token:string; id:number}>('/api/stations', jsonPost({label}))
+  localStorage.setItem(DEVICE, device.token)
+  localStorage.setItem(DEVICE + '.id', String(device.id))
+}
+export async function revokeStation(id: number) {
+  await request(`/api/stations/${id}/revoke`, { method:'POST' })
+  if (localStorage.getItem(DEVICE + '.id') === String(id)) {
+    localStorage.removeItem(DEVICE)
+    localStorage.removeItem(DEVICE + '.id')
+  }
+}
+export const currentStation = () => localStorage.getItem(DEVICE) && localStorage.getItem(DEVICE + '.id')
+export const saveReview = (employee: string, month: string, data: Omit<import('../types/face').TimeReview,'id'> & {revision:number}) =>
+  request(`/api/attendance/timesheet/review?employee_id=${encodeURIComponent(employee)}&month=${month}`, jsonPost(data))

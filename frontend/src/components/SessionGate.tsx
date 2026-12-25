@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, InlineLoading, InlineNotification, PasswordInput } from '@carbon/react'
-import { ApiError, getAccessKey, getSession, setAccessKey } from '../services/api'
+import { ApiError, clearExpiredKey, getAccessKey, getSession, setAccessKey } from '../services/api'
 import type { Session } from '../types/face'
 
 export interface SessionControls {
@@ -55,7 +55,7 @@ export function SessionGate({
         if (err instanceof ApiError && err.status === 401) {
           // Drop a stale/rotated key from sessionStorage and re-check whether local kiosk mode is open.
           if (getAccessKey()) {
-            setAccessKey('')
+            clearExpiredKey()
             setHasStoredKey(false)
             try {
               const fallback = await getSession(controller.signal)
@@ -85,7 +85,7 @@ export function SessionGate({
     void init()
 
     const expired = () => {
-      setAccessKey('')
+      clearExpiredKey()
       setHasStoredKey(false)
       void refreshSession('Phiên truy cập đã hết hiệu lực. Nhập lại mã truy cập.')
     }

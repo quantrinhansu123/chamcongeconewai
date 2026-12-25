@@ -28,6 +28,8 @@ class SupabaseStore:
             )
             if response.status_code == 409 and path == "employees":
                 raise AppError("duplicate_employee", "Tên hoặc mã nhân viên đã tồn tại.", 409)
+            if response.is_error and 'eco_staff_inactive' in response.text:
+                raise AppError('inactive', 'Nhân viên đã ngừng hoạt động.', 403)
             response.raise_for_status()
             body = response.json()
             if isinstance(body, dict) and "error" in body:
@@ -48,9 +50,9 @@ class SupabaseStore:
         while True:
             rows = self._call(
                 "GET",
-                "employees",
+                "eco_clock_directory",
                 params={
-                    "select": "employee_id,name,image_filename,created_at,face_encoding,face_templates,face_profiles,face_model,face_updated_at,consented_at",
+                    "select": "eco_code,active,enrolled,hire_date,termination_date,employee_id,name,image_filename,created_at,face_encoding,face_templates,face_profiles,face_model,face_updated_at,consented_at",
                     "order": "created_at.asc,employee_id.asc",
                     "limit": "500",
                     "offset": str(offset),
@@ -62,6 +64,20 @@ class SupabaseStore:
             if len(rows) < 500:
                 return result
             offset += 500
+
+    def reviews(self, month):
+        result = {}
+        offset = 0
+        while True:
+            rows = self._call("GET", "eco_latest_reviews", params={
+                "select": "employee_id,id,work_days,overtime_hours,late_minutes,early_leave_minutes,leave_days,approved,note",
+                "payroll_month": f"eq.{month}", "order": "id.asc", "limit": 500, "offset": offset,
+            })
+            for item in rows:
+                result[item.pop("employee_id")] = item
+            if len(rows) < 500:
+                return result
+            offset += len(rows)
 
     def create_employee(self, employee):
         rows = self._call("POST", "employees", payload=employee)

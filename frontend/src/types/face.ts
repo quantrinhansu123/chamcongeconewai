@@ -6,6 +6,7 @@ export interface EmployeeCreated {
 }
 
 export interface EmployeeAttendance {
+  eco_code?: string
   employee_id: string
   name: string
   is_arrive: boolean
@@ -174,10 +175,23 @@ export type RecognitionState =
 
 export type MonthlySummaryMetricKey = 'work_units' | 'late_hours' | 'absent_days'
 
+export interface TimeReview {
+  id: number
+  work_days: number
+  overtime_hours: number
+  late_minutes: number
+  early_leave_minutes: number
+  leave_days: number
+  note: string
+  approved: boolean
+}
+
 export interface MonthlyTimesheet {
   month: string
   employees: {
     employee_id: string
+    eco_code?: string
+    review?: TimeReview | null
     name: string
     work_units: number
     late_minutes: number

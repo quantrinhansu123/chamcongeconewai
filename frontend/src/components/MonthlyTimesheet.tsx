@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Button, InlineNotification, Modal, Select, SelectItem, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow,
+  Button, InlineNotification, TextInput, Modal, Select, SelectItem, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow,
 } from '@carbon/react'
-import { ApiError, getEmployeeTimesheet, getMonthlyTimesheet } from '../services/api'
+import { ApiError, getEmployeeTimesheet, getMonthlyTimesheet, saveReview } from '../services/api'
 import type { EmployeeTimesheet, MonthlyTimesheet as Timesheet } from '../types/face'
 import { currentMonthKey, formatLateHoursFromMinutes, formatMonthLabel, formatWorkUnitsVi, listSelectableMonths, ZONE } from '../utils/monthlySummary'
 
@@ -80,7 +80,55 @@ function TimesheetDetail({ employeeId, month }: { employeeId: string; month: str
   )
 }
 
+type Employee = Timesheet['employees'][number]
+const reviewFields = [
+  ['work_days','Số công'], ['overtime_hours','Tăng ca (giờ)'], ['late_minutes','Đi muộn (phút)'],
+  ['early_leave_minutes','Về sớm (phút)'], ['leave_days','Nghỉ phép (ngày)'],
+] as const
+
+function ReviewEditor({row, month, onSaved}: {row:Employee; month:string; onSaved:()=>void}) {
+  const prev = row.review
+  const [values,setValues] = useState({
+    work_days: String(prev?.work_days ?? Number(row.work_units.toFixed(2))),
+    overtime_hours: String(prev?.overtime_hours ?? 0),
+    late_minutes: String(prev?.late_minutes ?? row.late_minutes),
+    early_leave_minutes: String(prev?.early_leave_minutes ?? row.early_leave_minutes),
+    leave_days: String(prev?.leave_days ?? row.leave_days ?? 0),
+    note: prev?.note ?? '',
+  })
+  const [error,setError] = useState('')
+  const [busy,setBusy] = useState(false)
+  async function save(approved:boolean) {
+    if (busy || (approved && !window.confirm(`Duyệt ${values.work_days} công và ${values.overtime_hours} giờ tăng ca của ${row.name} (${row.eco_code}) tháng ${month} để tính lương ECO?`))) return
+    setBusy(true)
+    setError('')
+    try {
+      await saveReview(row.employee_id,month,{
+        approved, revision:prev?.id ?? 0, work_days:Number(values.work_days), overtime_hours:Number(values.overtime_hours),
+        late_minutes:Number(values.late_minutes), early_leave_minutes:Number(values.early_leave_minutes),
+        leave_days:Number(values.leave_days), note:values.note,
+      })
+      onSaved()
+    } catch(e) { setError(e instanceof Error ? e.message : 'Không lưu được bảng công.') }
+    finally { setBusy(false) }
+  }
+  if (!row.eco_code) return <p className="records-note">Chưa liên kết nhân sự ECO. Quản lý cần đối chiếu mã chấm công trong hồ sơ nhân sự.</p>
+  return <form className="eco-review" onSubmit={e=>{e.preventDefault(); void save((e.nativeEvent as SubmitEvent).submitter?.id === 'approve-time')}}>
+    <p>Ghi nhận gốc · {formatWorkUnitsVi(row.work_units)} công · Muộn {row.late_minutes} phút · Sớm {row.early_leave_minutes} phút</p>
+    <div>{reviewFields.map(([key,label])=><TextInput key={key} id={'time-'+key} type="number" labelText={label}
+      min={0} max={key.endsWith('minutes') ? 44640 : key === 'overtime_hours' ? 744 : 31}
+      step={key.endsWith('minutes') ? 1 : 0.01} value={values[key]} required disabled={busy}
+      onChange={e=>setValues({...values,[key]:e.target.value})} />)}</div>
+    <TextInput id="time-note" labelText="Ghi chú điều chỉnh" maxLength={500} value={values.note} onChange={e=>setValues({...values,note:e.target.value})}/>
+    <p>Bản nháp giữ nguyên lương hiện tại. Khi duyệt, ECO lấy số công và giờ tăng ca mới nhất, giữ các điều chỉnh lương đã nhập.</p>
+    {error && <InlineNotification kind="error" title={error} hideCloseButton lowContrast />}
+    <div><Button size="sm" kind="secondary" type="submit" disabled={busy}>Lưu nháp</Button>
+      <Button size="sm" id="approve-time" type="submit" disabled={busy}>Duyệt và chuyển sang ECO</Button></div>
+  </form>
+}
+
 export function MonthlyTimesheet() {
+  const [reload,setReload] = useState(0)
   const [currentMonth] = useState(currentMonthKey)
   const [month, setMonth] = useState(currentMonth)
   const [employee, setEmployee] = useState<Timesheet['employees'][number] | null>(null)
@@ -98,7 +146,7 @@ export function MonthlyTimesheet() {
       }
     })
     return () => controller.abort()
-  }, [month])
+  }, [month,reload])
 
   const selected = result?.month === month ? result : null
   const rows = selected?.data?.employees
@@ -113,7 +161,7 @@ export function MonthlyTimesheet() {
       <div className="panel-header">
         <div>
           <h2 id="timesheet-title">Bảng công theo tháng</h2>
-          <p>Số phép hiển thị “—” khi chưa có dữ liệu phép.</p>
+          <p>Chọn tên nhân viên để đối chiếu, sửa và duyệt công.</p>
         </div>
         <Select id="timesheet-month" labelText="Chọn tháng" value={month} onChange={event => setMonth(event.target.value)}>
           {months.map(option => <SelectItem key={option.value} value={option.value} text={option.label} />)}
@@ -137,22 +185,26 @@ export function MonthlyTimesheet() {
                 <TableHeader>Số giờ đi muộn</TableHeader>
                 <TableHeader>Số giờ về sớm</TableHeader>
                 <TableHeader>Số phép</TableHeader>
+                <TableHeader>Tăng ca (giờ)</TableHeader>
+                <TableHeader>Duyệt công</TableHeader>
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.map(row => (
                 <TableRow key={row.employee_id}>
-                  <TableCell data-label="Mã NV">{row.employee_id}</TableCell>
+                  <TableCell data-label="Mã NV">{row.eco_code ?? row.employee_id}</TableCell>
                   <TableCell data-label="Họ và tên">
                     <Button kind="ghost" size="sm" type="button" aria-haspopup="dialog" onClick={event => {
                       launcherRef.current = event.currentTarget
                       setEmployee(row)
                     }}>{row.name}</Button>
                   </TableCell>
-                  <TableCell data-label="Số công">{formatWorkUnitsVi(row.work_units)}</TableCell>
-                  <TableCell data-label="Số giờ đi muộn">{formatLateHoursFromMinutes(row.late_minutes)}</TableCell>
-                  <TableCell data-label="Số giờ về sớm">{formatLateHoursFromMinutes(row.early_leave_minutes)}</TableCell>
-                  <TableCell data-label="Số phép">{row.leave_days === null ? '—' : formatWorkUnitsVi(row.leave_days)}</TableCell>
+                  <TableCell data-label="Số công">{formatWorkUnitsVi(row.review?.work_days ?? row.work_units)}</TableCell>
+                  <TableCell data-label="Số giờ đi muộn">{formatLateHoursFromMinutes(row.review?.late_minutes ?? row.late_minutes)}</TableCell>
+                  <TableCell data-label="Số giờ về sớm">{formatLateHoursFromMinutes(row.review?.early_leave_minutes ?? row.early_leave_minutes)}</TableCell>
+                  <TableCell data-label="Số phép">{row.review ? formatWorkUnitsVi(row.review.leave_days) : row.leave_days === null ? '—' : formatWorkUnitsVi(row.leave_days)}</TableCell>
+                  <TableCell data-label="Tăng ca (giờ)">{row.review?.overtime_hours ?? '—'}</TableCell>
+                  <TableCell data-label="Duyệt công">{!row.eco_code ? 'Chưa liên kết' : row.review?.approved ? 'Đã duyệt' : row.review ? 'Bản nháp' : 'Chờ duyệt'}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -169,6 +221,11 @@ export function MonthlyTimesheet() {
         launcherButtonRef={launcherRef}
         onRequestClose={() => setEmployee(null)}
       >
+        {employee && <ReviewEditor row={employee} key={employee.employee_id} month={month} onSaved={()=>{
+          setEmployee(null)
+          setResult(null)
+          setReload(v=>v+1)
+        }}/>}
         {employee ? <TimesheetDetail key={`${employee.employee_id}:${month}`} employeeId={employee.employee_id} month={month} /> : null}
       </Modal>
     </section>

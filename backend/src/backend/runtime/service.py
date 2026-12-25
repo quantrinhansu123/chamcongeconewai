@@ -193,17 +193,30 @@ class AttendanceApplication:
                 consented_at=now,
                 image_filename=images[0][0],
             )
+            target = self._snapshot_employee(employee_id or new_employee_id) if employee_id or new_employee_id else None
+            if target and not target.get("active", True):
+                raise AppError("inactive", "Nhân sự chưa hoạt động.", 409)
+            if target and not target.get("enrolled", True):
+                new_employee_id, name, employee_id = target["employee_id"], target["name"], None
             if employee_id:
                 employee = self.store.update_face(employee_id, changes)
             else:
-                employee_data = dict(name=name, created_at=now)
+                # Legacy storage has a unique index on the display name. ECO uses its own
+                # directory name and immutable employee id, including for namesakes.
+                storage_name = name
+                if target and target.get("eco_code") and any(
+                    e["employee_id"] != new_employee_id and e["name"].strip().casefold() == name.casefold()
+                    for e in self.gallery.snapshot().employees
+                ):
+                    storage_name = f"{name} ({new_employee_id})"
+                employee_data = dict(name=storage_name, created_at=now)
                 if new_employee_id is not None:
                     employee_data["employee_id"] = new_employee_id
                 employee = self.store.create_employee(replace_profile(employee_data, changes))
             self.gallery.refresh()
         return dict(
             employee_id=employee["employee_id"],
-            name=employee["name"],
+            name=target["name"] if target and target.get("eco_code") else employee["name"],
             image_filename=employee["image_filename"],
             template_count=len(vectors),
         )
@@ -557,8 +570,14 @@ class AttendanceApplication:
                 break
             offset += len(rows)
         result = []
+        reviews = self.store.reviews(selected) if hasattr(self.store, "reviews") else {}
         for employee in employees:
             employee_id = employee["employee_id"]
+            if employee_id not in by_employee and employee_id not in reviews:
+                if employee.get("hire_date") and employee["hire_date"] > end.isoformat():
+                    continue
+                if employee.get("termination_date") and employee["termination_date"] < start.isoformat():
+                    continue
             summary = self._monthly_summary(employee, by_employee.get(employee_id, []), selected, start, end, now)
             result.append(dict(
                 employee_id=employee_id,
@@ -567,6 +586,8 @@ class AttendanceApplication:
                 late_minutes=summary["late_minutes"],
                 early_leave_minutes=summary["early_leave_minutes"],
                 leave_days=None,
+                **({"eco_code": employee["eco_code"], "review": reviews.get(employee_id)}
+                   if employee.get("eco_code") else {}),
             ))
         return dict(month=selected, employees=result)
 

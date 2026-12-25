@@ -1,4 +1,7 @@
 import asyncio
+import calendar
+from hashlib import sha256
+import secrets
 from contextlib import asynccontextmanager, suppress
 from datetime import date as Date
 import hmac
@@ -31,6 +34,8 @@ from .schemas import (
     IdentifyStatus,
     LogoutResponse,
     MonthlyTimesheet,
+    DeviceInput,
+    ReviewInput,
     PersonalPunchRequest,
     PersonalMonthlySummary,
     PersonalSessionProfile,
@@ -187,6 +192,12 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
         token = value[7:] if value.startswith("Bearer ") else ""
         if hmac.compare_digest(token.encode(), settings.admin_key.encode()):
             return "admin"
+        if token.startswith("station_") and len(token) == 72:
+            store = request.app.state.core.store
+            if isinstance(store, SupabaseStore) and store._call("GET", "eco_clock_devices", params={
+                "select": "id", "digest": "eq." + sha256(token.encode()).hexdigest(), "revoked_at": "is.null", "limit": 1,
+            }):
+                return "kiosk"
         if settings.kiosk_key and hmac.compare_digest(token.encode(), settings.kiosk_key.encode()):
             return "kiosk"
         raise AppError("authentication_required", "Mã truy cập không đúng. Vui lòng kiểm tra lại.", 401)
@@ -368,11 +379,11 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
     ):
         return current.revoke_personal_session(request.headers.get("x-employee-session"), user)
 
-    @application.get("/api/employees", dependencies=[Depends(admin)], response_model=list[EmployeeAttendance])
+    @application.get("/api/employees", dependencies=[Depends(admin)], response_model=list[EmployeeAttendance], response_model_exclude_unset=True)
     def employees(current: Annotated[AttendanceApplication, Depends(core)]):
         return current.employees()
 
-    @application.get("/api/attendance", dependencies=[Depends(admin)], response_model=list[EmployeeAttendance])
+    @application.get("/api/attendance", dependencies=[Depends(admin)], response_model=list[EmployeeAttendance], response_model_exclude_unset=True)
     def attendance(current: Annotated[AttendanceApplication, Depends(core)], date: Date | None = None):
         return current.employees(date.isoformat() if date else None)
 
@@ -385,7 +396,68 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
         start, end = date_range(current.clock().date(), start, end)
         return current.attendance_records(start.isoformat(), end.isoformat(), 500)
 
-    @application.get("/api/attendance/timesheet", dependencies=[Depends(admin)], response_model=MonthlyTimesheet)
+    def eco_store(request: Request):
+        store = request.app.state.core.store
+        if not isinstance(store, SupabaseStore):
+            raise AppError("eco_required", "Chức năng cần kết nối ECO.", 409)
+        return store
+
+    @application.post("/api/eco/face", response_model=EmployeeCreated)
+    def eco_face(
+        request: Request, current: Annotated[AttendanceApplication, Depends(core)],
+        image: Annotated[list[UploadFile], File()], consent: Annotated[bool, Form()] = False,
+    ):
+        token = request.headers.get("x-eco-ticket", "")
+        if len(token) != 64:
+            raise AppError("ticket", "Phiên đăng ký không hợp lệ.", 403)
+        target = eco_store(request)._call(
+            "POST", "rpc/eco_claim_face", payload={"p_digest": sha256(token.encode()).hexdigest()}
+        )
+        if not target:
+            raise AppError("ticket", "Phiên đã hết hạn hoặc nhân sự chưa hoạt động.", 403)
+        key = target["employee_id"]
+        return current.enroll(target["name"], read_images(image), consent, key if target["enrolled"] else None,
+                              new_employee_id=None if target["enrolled"] else key)
+
+    @application.get("/api/stations", dependencies=[Depends(admin)])
+    def stations(request: Request):
+        return eco_store(request)._call("GET", "eco_clock_devices", params={
+            "select": "id,label,created_at", "revoked_at": "is.null", "order": "id.desc",
+        })
+
+    @application.post("/api/stations", dependencies=[Depends(admin)])
+    def register_station(request: Request, device: DeviceInput):
+        if not settings.admin_key or not device.label.strip():
+            raise AppError("device", "Cần có mã quản trị và tên trạm.", 422)
+        token = "station_" + secrets.token_hex(32)
+        row = eco_store(request)._call("POST", "eco_clock_devices", payload={
+            "digest": sha256(token.encode()).hexdigest(), "label": device.label.strip(),
+        })
+        return {"token": token, "id": row[0]["id"]}
+
+    @application.post("/api/stations/{device_id}/revoke", dependencies=[Depends(admin)])
+    def revoke_station(request: Request, device_id: int):
+        eco_store(request)._call("PATCH", "eco_clock_devices", params={"id": f"eq.{device_id}"},
+                                 payload={"revoked_at": request.app.state.core.clock().isoformat()})
+        return {"revoked": True}
+
+    @application.post("/api/attendance/timesheet/review", dependencies=[Depends(admin)])
+    def review(request: Request, current: Annotated[AttendanceApplication, Depends(core)],
+               employee_id: str, month: str, data: ReviewInput):
+        _, start, _ = current._month_range(current._timesheet_now().date(), month)
+        days = calendar.monthrange(start.year, start.month)[1]
+        if data.work_days > days or data.leave_days > days or data.overtime_hours > days * 24:
+            raise AppError("range", "Giá trị vượt số ngày hoặc số giờ trong tháng.", 422)
+        if any(round(n, 2) != n for n in [data.work_days, data.leave_days, data.overtime_hours]):
+            raise AppError("precision", "Chỉ nhập tối đa hai chữ số thập phân.", 422)
+        result = eco_store(request)._call("POST", "rpc/eco_save_review", payload={
+            "p_employee": employee_id, "p_month": month, "p_revision": data.revision,
+            "p_values": data.model_dump(exclude={"revision"}),
+        })
+        return {"id": result["id"], "approved": result["approved"]}
+
+    @application.get("/api/attendance/timesheet", dependencies=[Depends(admin)], response_model=MonthlyTimesheet,
+                     response_model_exclude_unset=True)
     def monthly_timesheet(current: Annotated[AttendanceApplication, Depends(core)], month: str | None = None):
         return current.monthly_timesheet(month)
 

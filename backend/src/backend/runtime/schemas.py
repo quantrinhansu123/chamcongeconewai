@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PublicModel(BaseModel):
@@ -12,6 +12,7 @@ class PublicModel(BaseModel):
 
 
 class EmployeeAttendance(PublicModel):
+    eco_code: str | None = None
     employee_id: str
     name: str
     is_arrive: bool
@@ -146,7 +147,31 @@ class PersonalMonthlySummary(PublicModel):
     truncated: bool
 
 
+class ReviewValues(PublicModel):
+    work_days: float = Field(ge=0, le=31)
+    overtime_hours: float = Field(ge=0, le=744)
+    late_minutes: int = Field(ge=0, le=44640)
+    early_leave_minutes: int = Field(ge=0, le=44640)
+    leave_days: float = Field(ge=0, le=31)
+    note: str = Field(max_length=500)
+    approved: bool
+
+
+class ReviewInput(ReviewValues):
+    revision: int = Field(ge=0)
+
+
+class SavedReview(ReviewValues):
+    id: int
+
+
+class DeviceInput(PublicModel):
+    label: str = Field(min_length=1, max_length=80)
+
+
 class MonthlyTimesheetEmployee(PublicModel):
+    eco_code: str | None = None
+    review: SavedReview | None = None
     employee_id: str
     name: str
     work_units: float
