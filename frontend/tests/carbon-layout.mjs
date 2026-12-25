@@ -27,26 +27,28 @@ test('Carbon navigation works on desktop and mobile without horizontal overflow'
     await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false } }))
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/api/employees', route => route.fulfill({ json: [] }))
+    await page.route('**/api/identify/status',route=>route.fulfill({json:{has_employees:false,has_compatible_employees:false}}))
+    await page.route('**/api/attendance/records**',route=>route.fulfill({json:{records:[],truncated:false}}))
+    await page.route('**/api/enrollment/policy',route=>route.fulfill({json:{}}))
     await mkdir('node_modules/.cache/layout-preview', { recursive: true })
     for (const width of [1440, 1024, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto(process.env.FRONTEND_URL || 'http://127.0.0.1:5173')
       await page.getByRole('heading', { name: 'Chấm công', exact: true }).waitFor()
-      await page.getByText('Chưa có nhân viên.', { exact: false }).waitFor()
+      await page.getByText('Chưa có nhân viên', { exact: true }).waitFor()
       await page.keyboard.press('Tab')
       assert.equal(await page.locator(':focus').innerText(), 'Đến nội dung chính')
       await page.keyboard.press('Enter')
       assert.equal(await page.locator('#main-content').evaluate(el => el === document.activeElement), true)
       await checkTypography(page, [
-        ['h1', 32, 400], ['.panel-header h2', 20, 400],
-        ['.employee-card-header h3', 16, 600],
-        ['.attendance-button', 14, 400], ['.camera-placeholder p', 14, 400],
+        ['h1', 28, 600], ['.camera-status strong', 14, 600],
       ])
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `attendance overflows at ${width}`)
       await page.evaluate(() => window.scrollTo(0, 0))
       await page.screenshot({ path: `node_modules/.cache/layout-preview/attendance-${width}.png`, fullPage: true })
+      await page.getByRole('button',{name:'Khu vực quản trị',exact:true}).click()
       if (width < 1056) await page.getByRole('button', { name: 'Mở menu', exact: true }).click()
-      await page.getByRole('button', { name: 'Đăng ký nhân viên', exact: true }).click()
+      await page.locator(width < 1056 ? '.app-sidebar' : '.app-header nav.cds--header__nav').getByText('Đăng ký nhân viên',{exact:true}).click()
       await page.getByRole('heading', { name: 'Đăng ký nhân viên', exact: true }).waitFor()
       await checkTypography(page, [
         ['h1', 32, 400], ['.panel-header h2', 20, 400],
@@ -64,7 +66,7 @@ test('Carbon navigation works on desktop and mobile without horizontal overflow'
         await toggle.waitFor()
         await toggle.click()
       }
-      await page.getByRole('button', { name: 'Chấm công', exact: true }).click()
+      await page.locator(width < 1056 ? '.app-sidebar' : '.app-header nav.cds--header__nav').getByText('Chấm công',{exact:true}).click()
       await page.getByRole('heading', { name: 'Chấm công', exact: true }).waitFor()
     }
     assert.deepEqual(errors, [])

@@ -67,7 +67,9 @@ test('multiple faces and blurry frames never produce samples; switching screens 
     await page.getByText('Ảnh đang mờ. Giữ yên và kiểm tra ống kính camera.',{exact:true}).waitFor()
     assert.equal(await page.locator('.pose-card img').count(),0)
     await page.keyboard.press('Escape')
-    await page.getByRole('button',{name:'Chấm công',exact:true}).click()
+    await page.route('**/api/identify/status', route=>route.fulfill({json:{has_employees:false,has_compatible_employees:false}}))
+    await page.getByRole('button',{name:'Khu vực quản trị',exact:true}).click()
+    await page.locator('.app-header nav.cds--header__nav').getByText('Chấm công',{exact:true}).click()
     assert.equal(await page.evaluate(()=>window.cameraStreams.every(s=>s.getTracks().every(t=>t.readyState==='ended'))),true)
     assert.equal(await page.evaluate(()=>window.trackerCount===window.trackerTerminated),true)
   }finally{await browser.close()}

@@ -37,12 +37,12 @@ try {
     if(request.method()==='POST'&&url.pathname==='/api/employees')posts++
   })
   page.on('response',async response=>{if(new URL(response.url()).pathname.startsWith('/vision/'))assets.push({path:new URL(response.url()).pathname,url:response.url(),status:response.status(),...(response.status()>=400?{error:(await response.text()).slice(0,1000)}:{})})})
-  await page.goto(base)
+  await page.goto(new URL('/dang_ky_nhan_vien',base).href)
   if(process.env.SMOKE_ADMIN_API_KEY){
     await page.getByLabel('Mã truy cập',{exact:true}).fill(process.env.SMOKE_ADMIN_API_KEY)
     await page.getByRole('button',{name:'Tiếp tục',exact:true}).click()
   }
-  await page.getByRole('button',{name:'Đăng ký nhân viên',exact:true}).click()
+  await page.locator('#employee-code').fill('SYNTHETIC_01')
   assert.equal(workers.length,0)
   assert.equal(assets.length,0,'model is not loaded on navigation')
   await page.getByLabel('Họ và tên',{exact:true}).fill('Synthetic Worker Smoke')

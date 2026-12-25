@@ -51,8 +51,8 @@ export async function openEnrollment(page) {
     const pose=body.match(/name="pose"\r\n\r\n([a-z]+)/)?.[1]
     return route.fulfill({json:{valid:true,pose,reference_checked:body.includes('name="reference"'),quality:null}})
   })
-  await page.goto(baseUrl)
-  await page.getByRole('button',{name:'Đăng ký nhân viên',exact:true}).click()
+  await page.goto(new URL('/dang_ky_nhan_vien',baseUrl).href)
+  await page.locator('#employee-code').fill('SYNTHETIC_01')
 }
 
 export async function consent(page,name='Synthetic Automatic') {

@@ -98,10 +98,25 @@ jobs:
           docker compose exec -T api python -c "from pathlib import Path; assert not list(Path('/data/photos').rglob('*.jpg')); print('Preflight persisted no photos')"
           curl --fail --silent -H "Authorization: Bearer $FACE_ADMIN_API_KEY" -F 'name=Synthetic CI Container' -F 'consent=true' -F 'image=@/tmp/container-face.jpg;type=image/jpeg' http://127.0.0.1:18080/api/employees > /tmp/container-enrollment.json
           REQUEST_ID="$(cat /proc/sys/kernel/random/uuid)"
-          curl --fail --silent -H "Authorization: Bearer $FACE_KIOSK_API_KEY" -F "request_id=$REQUEST_ID" -F 'image=@/tmp/container-face.jpg;type=image/jpeg' http://127.0.0.1:18080/api/recognize > /tmp/container-punch.json
-          curl --fail --silent -H "Authorization: Bearer $FACE_KIOSK_API_KEY" -F "request_id=$REQUEST_ID" -F 'image=@/tmp/container-face.jpg;type=image/jpeg' http://127.0.0.1:18080/api/recognize > /tmp/container-retry.json
-          python3 -c "import json; first=json.load(open('/tmp/container-punch.json')); retry=json.load(open('/tmp/container-retry.json')); assert first['status']=='confirmed' and len(first['attendance_updated'])==1; assert retry['attendance']==first['attendance'] and retry['replayed']; print('Production proxy/auth/ONNX/storage/receipt passed')"
-          docker compose exec -T api python -c "from pathlib import Path; assert len(list(Path('/data/photos').rglob('*.jpg')))==1; print('Evidence persisted once in private volume')"
+          python3 - "$REQUEST_ID" <<'PY'
+          import json, os, subprocess, sys, urllib.request
+          api = "http://127.0.0.1:18080/api"
+          auth = {"Authorization": "Bearer " + os.environ["FACE_KIOSK_API_KEY"]}
+          identified = json.loads(subprocess.check_output([
+              "curl", "--fail", "--silent", "-H", "Authorization: " + auth["Authorization"],
+              "-F", "image=@/tmp/container-face.jpg;type=image/jpeg", api+"/identify"
+          ]))
+          headers = {**auth, "Content-Type":"application/json", "X-Employee-Session":identified["session_token"]}
+          data = json.dumps({"request_id":sys.argv[1], "action":"in"}).encode()
+          def punch():
+              with urllib.request.urlopen(urllib.request.Request(api+"/me/punch",data,headers), timeout=15) as res:
+                  return json.load(res)
+          first, retry = punch(), punch()
+          assert first["status"]=="confirmed" and len(first["attendance_updated"])==1
+          assert retry["attendance"]==first["attendance"] and retry["replayed"]
+          print("Kiosk identification, explicit check-in and durable replay passed")
+          PY
+          docker compose exec -T api python -c "from pathlib import Path; assert not list(Path('/data/photos').rglob('*.jpg')); print('No punch photos retained')"
           export FRONTEND_URL=http://127.0.0.1:18080
           export SMOKE_ADMIN_API_KEY="$FACE_ADMIN_API_KEY"
           cd frontend

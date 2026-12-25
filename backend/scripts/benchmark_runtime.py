@@ -1,4 +1,4 @@
-"""Real ONNX + localhost HTTP + SQLite/private JPEG benchmark, synthetic records.
+"""Real ONNX + localhost HTTP + SQLite benchmark without photo retention, synthetic records.
 
 Never uses the configured production database. No biometrics/photos are exported.
 Use a developer sample image, not employee data. No accuracy/PAD certification.
@@ -92,7 +92,7 @@ def main():
                 full = []
                 for _ in range(args.runs):
                     # Advance the injected TEST clock so every request creates a new
-                    # attendance row/photo, rather than measuring only duplicate reads.
+                    # attendance row, rather than measuring only duplicate reads.
                     clock[0] += timedelta(days=1)
                     response, duration = punch()
                     assert response.status_code == 200, response.text
@@ -130,7 +130,7 @@ def main():
 
                 paths = list((Path(temp) / "photos").rglob("*.jpg"))
                 result = dict(
-                    scope="localhost HTTP, real CPU ONNX/PAD, SQLite WAL + fsynced private JPEG; synthetic gallery/test clock",
+                    scope="localhost HTTP, real CPU ONNX/PAD, SQLite WAL without photo retention; synthetic gallery/test clock",
                     employees=args.employees,
                     templates_per_employee=5,
                     model=vision.model_id,
@@ -145,9 +145,9 @@ def main():
                     },
                     burst_latency=stats([item[1] for item in burst]),
                     evidence_files=len(paths),
-                    expected_evidence_files=args.runs + 1,
+                    expected_evidence_files=0,
                 )
-                assert len(paths) == args.runs + 1
+                assert not paths, "Attendance must not persist camera frames"
                 print(json.dumps(result, indent=2))
                 if args.output:
                     args.output.parent.mkdir(parents=True, exist_ok=True)

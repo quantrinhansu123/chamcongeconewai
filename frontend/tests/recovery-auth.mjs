@@ -1,3 +1,4 @@
+import { mockIdentification, personalRequest } from './helpers/personal.mjs'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
@@ -15,27 +16,25 @@ test('lost success response recovers its durable receipt without a second punch'
     let posts = 0
     let id
     await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false } }))
-    await page.route('**/api/employees', route => route.fulfill({ json: [employee] }))
-    await page.route('**/api/recognize', route => {
+    await mockIdentification(page,employee)
+    await page.route('**/api/me/punch', route => {
       posts++
-      id = route.request().postDataBuffer().toString().match(/name="request_id"\r\n\r\n([^\r]+)/)[1]
+      id = personalRequest(route).request_id
       return route.abort('connectionreset')
     })
-    await page.route('**/api/recognition-requests/*', route => route.fulfill({ json: receipt(id) }))
+    await page.route('**/api/me/punch-requests/*', route => {
+      assert.equal(route.request().headers()['x-employee-session'],'synthetic-personal-session')
+      assert.ok(route.request().url().endsWith('/'+id))
+      return route.fulfill({json:receipt(id)})
+    })
     await page.goto(url)
-    await page.locator('.employee-name').waitFor()
-    await page.locator('.attendance-button').click()
+    const punch=page.getByRole('button',{name:'Chấm công vào',exact:true})
+    await punch.click()
+    await page.getByText('Chưa ghi nhận được chấm công').waitFor()
+    await punch.click()
     await page.getByText('Đã ghi giờ vào: 08:30:00', { exact: true }).waitFor()
     assert.equal(posts, 1)
-    assert.equal(await page.locator('video').evaluate(video => video.srcObject), null)
-    assert.equal(await page.evaluate(() => sessionStorage.getItem('attendly.pending-punch')), null)
-    // Reload with an unresolved request: recover before opening the camera.
-    await page.evaluate(() => sessionStorage.setItem('attendly.pending-punch', '5e7a3b8a-766a-40bf-bd90-707a0bfed3ce'))
-    await page.reload()
-    await page.locator('.employee-name').waitFor()
-    await page.locator('.attendance-button').click()
-    await page.locator('.attendance-confirmation-badge').waitFor()
-    assert.equal(posts, 1)
+    assert.equal(await punch.isDisabled(),true)
   } finally { await browser.close() }
 })
 
@@ -47,22 +46,23 @@ test('production access key is sent in headers and kiosk has no enrollment contr
     await page.route('**/api/session', route => route.fulfill(route.request().headers().authorization === `Bearer ${key}`
       ? { json: { role: 'kiosk', authentication_required: true } }
       : { status: 401, json: { code: 'authentication_required', detail: 'Nhập mã truy cập của trạm để tiếp tục.' } }))
-    await page.route('**/api/employees', route => {
+    await page.route('**/api/identify/status',route=>{
       assert.equal(route.request().headers().authorization, `Bearer ${key}`)
-      return route.fulfill({ json: [{ ...employee, requires_reenrollment: true }] })
+      return route.fulfill({json:{has_employees:true,has_compatible_employees:false}})
     })
     await page.goto(url)
-    await page.getByLabel('Mã truy cập', { exact: true }).fill(key)
-    await page.getByRole('button', { name: 'Tiếp tục', exact: true }).click()
-    await page.locator('.employee-name').waitFor()
-    assert.equal(await page.getByRole('button', { name: 'Đăng ký nhân viên', exact: true }).count(), 0)
-    assert.equal(await page.getByRole('button', { name: 'Cập nhật ảnh', exact: true }).count(), 0)
-    assert.equal(await page.locator('.attendance-button').isDisabled(), true)
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-    await page.getByRole('button', { name: 'Mở menu', exact: true }).click()
-    await page.getByRole('button', { name: 'Khóa phiên truy cập', exact: true }).click()
-    await page.getByRole('heading', { name: 'Truy cập trạm chấm công', exact: true }).waitFor()
-    assert.equal(await page.evaluate(() => sessionStorage.getItem('attendly.access-key')), null)
+    await page.getByLabel('Mã truy cập', { exact:true }).fill(key)
+    await page.getByRole('button',{name:'Tiếp tục',exact:true}).click()
+    await page.getByText('Cần cập nhật khuôn mặt',{exact:true}).waitFor()
+    assert.equal(await page.getByText('Đăng ký nhân viên',{exact:true}).count(),0)
+    assert.equal(await page.getByText('Cập nhật ảnh',{exact:true}).count(),0)
+    assert.equal(await page.locator('.attendance-button').count(),0)
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+    await page.goto(new URL('/danh_sach_nhan_su',url).href)
+    await page.getByText('Cần cập nhật khuôn mặt',{exact:true}).waitFor()
+    assert.equal(new URL(page.url()).pathname,'/cham_cong')
+    await page.getByRole('button',{name:'Khóa phiên truy cập',exact:true}).click()
+    await page.getByRole('heading',{name:'Truy cập trạm chấm công'}).waitFor()
   } finally { await browser.close() }
 })
 
@@ -79,8 +79,8 @@ test('admin replaces legacy face templates through PUT with explicit consent', a
       updated = true
       return route.fulfill({ json: { employee_id: 'emp_001', name: employee.name, template_count: 1 } })
     })
-    await page.goto(url)
-    await page.getByRole('button', { name: `Cập nhật khuôn mặt ${employee.name}`, exact: true }).click()
+    await page.goto(new URL('/danh_sach_nhan_su',url).href)
+    await page.getByRole('button',{name:'Cập nhật ảnh',exact:true}).click()
     assert.equal(await page.getByLabel('Họ và tên', { exact: true }).inputValue(), employee.name)
     assert.equal(await page.getByLabel('Họ và tên', { exact: true }).getAttribute('readonly'), '')
     await page.getByRole('button', { name: 'Tải ảnh lên', exact: true }).click()
