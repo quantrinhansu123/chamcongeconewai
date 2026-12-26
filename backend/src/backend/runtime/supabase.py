@@ -53,6 +53,7 @@ class SupabaseStore:
                 "eco_clock_directory",
                 params={
                     "select": "eco_code,active,enrolled,hire_date,termination_date,employee_id,name,image_filename,created_at,face_encoding,face_templates,face_profiles,face_model,face_updated_at,consented_at",
+                    "eco_code": "not.is.null",
                     "order": "created_at.asc,employee_id.asc",
                     "limit": "500",
                     "offset": str(offset),

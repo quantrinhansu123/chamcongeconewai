@@ -103,6 +103,9 @@ def build_core(settings, *, vision=None, store=None, photos=None, clock=None):
 
 def create_app(settings: Settings | None = None, *, vision=None, store=None, photos=None, clock=None):
     settings = settings or Settings.from_env()
+    # ECO owns both identity and photo updates. Only standalone SQLite has
+    # local enrollment routes, even for users with a clock admin key.
+    local_enrollment = settings.storage_backend == "sqlite" and not isinstance(store, SupabaseStore)
 
     @asynccontextmanager
     async def lifespan(application):
@@ -275,7 +278,11 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
 
     @application.get("/api/session", response_model=Session)
     def session(current: Annotated[str, Depends(role)]):
-        return {"role": current, "authentication_required": bool(settings.admin_key)}
+        return {
+            "role": current,
+            "authentication_required": bool(settings.admin_key),
+            "can_enroll_locally": current == "admin" and local_enrollment,
+        }
 
     @application.get("/api/enrollment/policy", dependencies=[Depends(admin)], response_model=QualityPolicy)
     def enrollment_policy():
@@ -469,33 +476,34 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
     ):
         return current.timesheet_employee(employee_id, month)
 
-    @application.post("/api/employees", status_code=201, dependencies=[Depends(admin)], response_model=EmployeeCreated)
-    def enroll(
-        current: Annotated[AttendanceApplication, Depends(core)],
-        name: Annotated[str, Form()],
-        image: Annotated[list[UploadFile], File()],
-        consent: Annotated[bool, Form()] = False,
-        capture_mode: Annotated[Literal["upload", "guided"], Form()] = "upload",
-        pose_labels: Annotated[str, Form()] = "",
-        employee_code: Annotated[str | None, Form()] = None,
-    ):
-        return current.enroll(
-            name, read_images(image), consent, new_employee_id=employee_code, capture_mode=capture_mode, pose_labels=poses(pose_labels)
-        )
+    if local_enrollment:
+        @application.post("/api/employees", status_code=201, dependencies=[Depends(admin)], response_model=EmployeeCreated)
+        def enroll(
+            current: Annotated[AttendanceApplication, Depends(core)],
+            name: Annotated[str, Form()],
+            image: Annotated[list[UploadFile], File()],
+            consent: Annotated[bool, Form()] = False,
+            capture_mode: Annotated[Literal["upload", "guided"], Form()] = "upload",
+            pose_labels: Annotated[str, Form()] = "",
+            employee_code: Annotated[str | None, Form()] = None,
+        ):
+            return current.enroll(
+                name, read_images(image), consent, new_employee_id=employee_code, capture_mode=capture_mode, pose_labels=poses(pose_labels)
+            )
 
-    @application.put("/api/employees/{employee_id}/face", dependencies=[Depends(admin)], response_model=EmployeeCreated)
-    def reenroll(
-        employee_id: str,
-        current: Annotated[AttendanceApplication, Depends(core)],
-        name: Annotated[str, Form()],
-        image: Annotated[list[UploadFile], File()],
-        consent: Annotated[bool, Form()] = False,
-        capture_mode: Annotated[Literal["upload", "guided"], Form()] = "upload",
-        pose_labels: Annotated[str, Form()] = "",
-    ):
-        return current.enroll(
-            name, read_images(image), consent, employee_id, capture_mode=capture_mode, pose_labels=poses(pose_labels)
-        )
+        @application.put("/api/employees/{employee_id}/face", dependencies=[Depends(admin)], response_model=EmployeeCreated)
+        def reenroll(
+            employee_id: str,
+            current: Annotated[AttendanceApplication, Depends(core)],
+            name: Annotated[str, Form()],
+            image: Annotated[list[UploadFile], File()],
+            consent: Annotated[bool, Form()] = False,
+            capture_mode: Annotated[Literal["upload", "guided"], Form()] = "upload",
+            pose_labels: Annotated[str, Form()] = "",
+        ):
+            return current.enroll(
+                name, read_images(image), consent, employee_id, capture_mode=capture_mode, pose_labels=poses(pose_labels)
+            )
 
     @application.post("/api/recognize", dependencies=[Depends(admin)], response_model=RecognitionResponse)
     def recognize(

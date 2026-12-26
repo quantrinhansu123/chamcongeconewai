@@ -119,6 +119,40 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(self.client.post("/api/eco/face",headers={"x-eco-ticket":"f"*64},
                              files={"image": ("test.jpg",b"img","image/jpeg")}).status_code,403)
 
+    def test_eco_directory_is_read_only_even_for_admin_and_ticket_selects_the_target(self):
+        from unittest.mock import Mock
+        from backend.runtime.supabase import SupabaseStore
+
+        settings = replace(self.settings, storage_backend="supabase", supabase_url="https://example.test",
+                           supabase_secret_key="test", admin_key="a" * 32, kiosk_key="k" * 32)
+        store = Mock(spec=SupabaseStore)
+        store.list_employees.return_value = []
+        store.list_attendance.return_value = []
+        with TestClient(create_app(settings, vision=self.vision, store=store, clock=lambda: self.now)) as client:
+            client.headers["Authorization"] = "Bearer " + "a" * 32
+            self.assertFalse(client.get("/api/session").json()["can_enroll_locally"])
+            self.assertEqual(client.get("/api/employees").status_code, 200)
+            form = {"name": "Ignored", "consent": "true", "employee_code": "OTHER"}
+            files = {"image": ("test.jpg", b"image", "image/jpeg")}
+            self.assertEqual(client.post("/api/employees", data=form, files=files).status_code, 405)
+            self.assertEqual(client.put("/api/employees/OTHER/face", data=form, files=files).status_code, 404)
+            self.assertEqual(client.post("/api/eco/face", data=form, files=files).status_code, 403)
+            store.create_employee.assert_not_called()
+            store.update_face.assert_not_called()
+            target = {"employee_id": "ECO01", "name": "ECO test"}
+            store.create_employee.side_effect = lambda record: record
+            store.update_face.side_effect = lambda key, fields: {**target, **fields}
+            for enrolled in (False, True):
+                store._call.return_value = {**target, "enrolled": enrolled}
+                response = client.post("/api/eco/face", headers={"x-eco-ticket": ("b" if enrolled else "a") * 64},
+                                       data=form, files=files)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["employee_id"], "ECO01")
+                self.assertEqual(response.json()["name"], target["name"])
+            store.create_employee.assert_called_once()
+            store.update_face.assert_called_once()
+            self.assertEqual(store.update_face.call_args.args[0], "ECO01")
+
     def test_custom_employee_code_and_validation(self):
         def register(code, name):
             return self.client.post("/api/employees", data={"name": name, "consent": "true", "employee_code": code}, files={"image": ("test.jpg", b"fake", "image/jpeg")})
@@ -699,7 +733,7 @@ class RuntimeTests(unittest.TestCase):
 
             session_res = client.get("/api/session")
             self.assertEqual(session_res.status_code, 200)
-            self.assertEqual(session_res.json(), {"role": "kiosk", "authentication_required": True})
+            self.assertEqual(session_res.json(), {"role": "kiosk", "authentication_required": True, "can_enroll_locally": False})
             self.assertEqual(client.get("/api/identify/status").status_code, 200)
             self.assertEqual(client.get("/api/identify/status", headers=kiosk_headers).status_code, 200)
 
@@ -752,7 +786,7 @@ class RuntimeTests(unittest.TestCase):
 
             admin_session = client.get("/api/session", headers=admin_headers)
             self.assertEqual(admin_session.status_code, 200)
-            self.assertEqual(admin_session.json(), {"role": "admin", "authentication_required": True})
+            self.assertEqual(admin_session.json(), {"role": "admin", "authentication_required": True, "can_enroll_locally": True})
             enrolled = client.post("/api/employees", headers=admin_headers, **enroll_payload)
             self.assertEqual(enrolled.status_code, 201, enrolled.text)
             employee_id = enrolled.json()["employee_id"]
@@ -1201,7 +1235,7 @@ class RuntimeTests(unittest.TestCase):
         self.client = self.start(replace(self.settings, environment="development", admin_key=admin, kiosk_key=""))
 
         # Unauthenticated local development station runs strictly as kiosk.
-        self.assertEqual(self.client.get("/api/session").json(), {"role": "kiosk", "authentication_required": True})
+        self.assertEqual(self.client.get("/api/session").json(), {"role": "kiosk", "authentication_required": True, "can_enroll_locally": False})
         self.assertEqual(self.client.get("/api/identify/status").status_code, 200)
         self.assertEqual(self.client.get("/api/employees").status_code, 403)
         self.assertEqual(self.client.get("/api/attendance").status_code, 403)
@@ -1216,7 +1250,7 @@ class RuntimeTests(unittest.TestCase):
         admin_hdr = {"Authorization": "Bearer " + admin}
         self.assertEqual(
             self.client.get("/api/session", headers=admin_hdr).json(),
-            {"role": "admin", "authentication_required": True},
+            {"role": "admin", "authentication_required": True, "can_enroll_locally": True},
         )
         enrolled = self.client.post(
             "/api/employees",

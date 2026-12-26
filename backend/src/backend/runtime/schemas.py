@@ -241,6 +241,7 @@ class LogoutResponse(PublicModel):
 class Session(PublicModel):
     role: Literal["admin", "kiosk"]
     authentication_required: bool
+    can_enroll_locally: bool
 
 
 class QualityPolicy(PublicModel):
