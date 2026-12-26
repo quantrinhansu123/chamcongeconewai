@@ -61,3 +61,40 @@ test('admin reviews linked staff only, approves one revision and revokes a regis
     assert.equal(await page.evaluate(()=>localStorage.getItem('eco.station')),null)
   } finally { await browser.close() }
 })
+
+test('ECO personnel is read-only, including old registration bookmarks and older API versions', async () => {
+  const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL })
+  try {
+    for (const legacy of [false, true]) {
+      const page = await browser.newPage({ viewport: { width: legacy ? 390 : 1366, height: 844 } })
+      const writes = []
+      const session = { role: 'admin', authentication_required: true }
+      if (!legacy) session.can_enroll_locally = false
+      await page.route('**/api/**', route => {
+        const req = route.request()
+        const path = new URL(req.url()).pathname
+        if (req.method() !== 'GET' || path.includes('/enrollment/')) writes.push(path)
+        if (path === '/api/session') return route.fulfill({ json: session })
+        if (path === '/api/employees') return route.fulfill({ json: [
+          { employee_id: 'eco_1', eco_code: 'HN999', name: 'Example', requires_reenrollment: true },
+          { employee_id: 'eco_2', eco_code: 'HCM999', name: 'Other', requires_reenrollment: false },
+        ] })
+        return route.fulfill({ json: [] })
+      })
+      await page.goto(new URL('/dang_ky_nhan_vien', baseUrl).href)
+      await page.getByText('Chỉ xem', { exact: true }).waitFor()
+      assert.equal(new URL(page.url()).pathname, '/danh_sach_nhan_su')
+      await page.getByText('Đã đăng ký', { exact: true }).waitFor()
+      await page.getByLabel('Tìm nhân sự').fill('HN999')
+      await page.getByText('1 / 2 nhân sự').waitFor()
+      await page.getByRole('button', { name: 'Làm mới' }).click()
+      await page.getByText('Cần cập nhật', { exact: true }).waitFor()
+      assert.equal(await page.getByText('Other', { exact: true }).count(), 0)
+      assert.equal(await page.getByText('Đăng ký nhân viên', { exact: true }).count(), 0)
+      assert.equal(await page.getByRole('button', { name: 'Cập nhật ảnh' }).count(), 0)
+      assert.equal(await page.locator('input[type=file], video').count(), 0)
+      assert.deepEqual(writes, [])
+      await page.close()
+    }
+  } finally { await browser.close() }
+})

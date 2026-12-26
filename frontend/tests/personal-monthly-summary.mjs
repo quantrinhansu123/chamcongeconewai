@@ -888,12 +888,12 @@ test('anti-spoofing stops identification cleanly and top admin header + mobile d
     const headerNav = adminPage.locator('.app-header nav.cds--header__nav')
     const tabs = [
       ['Danh sách chấm công', '/danh_sach_cham_cong'],
-      ['Đăng ký nhân viên', '/dang_ky_nhan_vien'],
       ['Danh sách nhân sự', '/danh_sach_nhan_su'],
       ['Chấm công', '/cham_cong'],
     ]
     await adminPage.getByRole('button', { name: 'Khu vực quản trị', exact: true }).click()
     const adminLabels = await headerNav.getByRole('link').allInnerTexts()
+    assert(!adminLabels.includes('Đăng ký nhân viên'))
     for (const [label, path] of tabs) {
       await headerNav.getByText(label, { exact: true }).click()
       await adminPage.getByRole('heading', { name: label, exact: true, level: 1 }).waitFor()

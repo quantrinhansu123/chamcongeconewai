@@ -43,7 +43,7 @@ export async function instrumentCamera(page) {
 }
 
 export async function openEnrollment(page) {
-  await page.route('**/api/session',route=>route.fulfill({json:{role:'admin',authentication_required:false}}))
+  await page.route('**/api/session',route=>route.fulfill({json:{role:'admin',authentication_required:false,can_enroll_locally:true}}))
   await page.route('**/api/employees',route=>route.fulfill({json:[]}))
   await page.route('**/api/enrollment/policy',route=>route.fulfill({json:policy}))
   await page.route('**/api/enrollment/validate',route=>{

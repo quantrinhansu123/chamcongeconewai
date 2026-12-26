@@ -44,7 +44,7 @@ const INTROS: Record<ActiveTab, string> = {
   records: 'Xem toàn bộ các lượt chấm công đã lưu theo ngày.',
   timesheet: 'Tổng hợp công theo tháng cho từng nhân viên.',
   enrollment: 'Thêm hồ sơ khuôn mặt để nhân viên bắt đầu chấm công.',
-  personnel: 'Nhân viên đã đăng ký trong hệ thống.',
+  personnel: 'Tra cứu nhân sự và trạng thái đăng ký khuôn mặt.',
 }
 
 function App() {
@@ -67,10 +67,15 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
   const isAdmin = session.role === 'admin'
   const adminHome = isAdmin && path === ADMIN_PATH
   const showAdminTabs = isAdmin && (adminHome || adminNavigation)
-  const requestedTab = ADMIN_TABS.find(tab => TAB_PATHS[tab] === path)
+  // Older servers do not advertise this capability. Default to ECO read-only.
+  const localEnrollment = isAdmin && session.can_enroll_locally === true
+  const adminTabs = localEnrollment ? ADMIN_TABS : ADMIN_TABS.filter(tab => tab !== 'enrollment')
+  const requestedTab = !localEnrollment && path === TAB_PATHS.enrollment
+    ? 'personnel'
+    : adminTabs.find(tab => TAB_PATHS[tab] === path)
   const effectiveTab: ActiveTab = adminHome ? 'records' : isAdmin ? requestedTab ?? 'attendance' : 'attendance'
   const effectivePath = adminHome ? ADMIN_PATH : TAB_PATHS[effectiveTab]
-  const visibleTabs = showAdminTabs ? ADMIN_TABS : [effectiveTab]
+  const visibleTabs = showAdminTabs ? adminTabs : [effectiveTab]
   const title = TITLES[effectiveTab]
 
   useEffect(() => {
@@ -228,7 +233,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
             className="app-sidebar"
           >
             <SideNavItems>
-              {ADMIN_TABS.map(tab => (
+              {adminTabs.map(tab => (
                 <SideNavLink
                   key={tab}
                   as="button"
@@ -306,7 +311,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                   ) : null}
                 </div>
               ) : null}
-              {isAdmin && effectiveTab === 'enrollment' ? (
+              {localEnrollment && effectiveTab === 'enrollment' ? (
                 <EnrollmentTab employee={editing} onEnrolled={() => navigate('attendance')} />
               ) : isAdmin && effectiveTab === 'records' ? (
                 <AttendanceRecordsList canChooseDates />
@@ -316,12 +321,12 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                 <>
                 <Stations />
                 <PersonnelList
-                  onReenroll={employee => navigateTo(TAB_PATHS.enrollment, employee)}
+                  onReenroll={localEnrollment ? employee => navigateTo(TAB_PATHS.enrollment, employee) : undefined}
                   onRequestAdminLogin={session.authentication_required ? openAdminModal : undefined}
                 />
                 </>
               ) : (
-                <AttendanceTab key={session.role} onEnroll={isAdmin ? () => navigate('enrollment') : undefined} />
+                <AttendanceTab key={session.role} onEnroll={localEnrollment ? () => navigate('enrollment') : undefined} />
               )}
             </div>
             <footer className="app-footer">
@@ -357,7 +362,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
             void submitAdminLogin()
           }}
         >
-          <p>Nhập mã quản trị từ cấu hình máy chủ (<code>FACE_ADMIN_API_KEY</code>) để xem toàn bộ danh sách và quản lý nhân sự.</p>
+          <p>Nhập mã quản trị từ cấu hình máy chủ (<code>FACE_ADMIN_API_KEY</code>) để xem danh sách nhân sự và quản lý chấm công.</p>
           <PasswordInput
             id="admin-access-key"
             labelText="Mã quản trị"

@@ -24,7 +24,7 @@ test('Carbon navigation works on desktop and mobile without horizontal overflow'
   try {
     const page = await browser.newPage({ reducedMotion: 'reduce' })
     const errors = []
-    await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false } }))
+    await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false, can_enroll_locally: true } }))
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/api/employees', route => route.fulfill({ json: [] }))
     await page.route('**/api/identify/status',route=>route.fulfill({json:{has_employees:false,has_compatible_employees:false}}))

@@ -541,9 +541,9 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
             kind="info"
             title={hasEmployees ? 'Cần cập nhật khuôn mặt' : 'Chưa có nhân viên'}
             subtitle={
-              hasEmployees
-                ? 'Quản trị viên cần cập nhật ảnh khuôn mặt trước khi chấm công.'
-                : 'Đăng ký nhân viên trước khi chấm công.'
+              onEnroll
+                ? 'Đăng ký hoặc cập nhật ảnh khuôn mặt trước khi chấm công.'
+                : 'Liên hệ quản trị viên để đăng ký hoặc cập nhật ảnh trong hồ sơ nhân sự ECO.'
             }
             hideCloseButton
             lowContrast

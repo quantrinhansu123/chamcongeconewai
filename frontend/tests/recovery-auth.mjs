@@ -76,7 +76,7 @@ test('admin replaces legacy face templates through PUT with explicit consent', a
   try {
     const page = await browser.newPage()
     let updated = false
-    await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false } }))
+    await page.route('**/api/session', route => route.fulfill({ json: { role: 'admin', authentication_required: false, can_enroll_locally: true } }))
     await page.route('**/api/employees', route => route.fulfill({ json: [{ ...employee, requires_reenrollment: true }] }))
     await page.route('**/api/employees/emp_001/face', route => {
       assert.equal(route.request().method(), 'PUT')

@@ -11,7 +11,7 @@ try {
   if (process.env.SMOKE_MOCK_API === '1') {
     // Frontend-only CI has no backend. Session/list/policy are stubbed;
     // worker/SDK/WASM/model/camera remain real. Compose runs without these stubs.
-    await page.route('**/api/session', route=>route.fulfill({json:{role:'admin',authentication_required:false}}))
+    await page.route('**/api/session', route=>route.fulfill({json:{role:'admin',authentication_required:false,can_enroll_locally:true}}))
     await page.route('**/api/employees', route=>route.fulfill({json:[]}))
     const fixture=JSON.parse(await readFile(new URL('../../tools/face-quality-fixtures.json',import.meta.url),'utf8'))
     await page.route('**/api/enrollment/policy',route=>route.fulfill({json:fixture.policy}))

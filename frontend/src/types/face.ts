@@ -155,7 +155,7 @@ export interface RecognitionResponse {
 }
 
 export type RequestStatus = RecognitionResponse | { request_id: string; status: 'pending' | 'abandoned' | 'not_found' }
-export interface Session { role: 'admin' | 'kiosk'; authentication_required: boolean }
+export interface Session { role: 'admin' | 'kiosk'; authentication_required: boolean; can_enroll_locally?: boolean }
 
 export type CameraState =
   | 'idle'

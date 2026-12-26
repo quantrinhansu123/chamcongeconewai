@@ -6,7 +6,7 @@ import { ApiError, getEmployees } from '../services/api'
 import type { EmployeeAttendance } from '../types/face'
 
 interface PersonnelListProps {
-  onReenroll: (employee: EmployeeAttendance) => void
+  onReenroll?: (employee: EmployeeAttendance) => void
   onRequestAdminLogin?: () => void
 }
 
@@ -59,9 +59,11 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
       <div className="panel-header">
         <div>
           <h2 id="personnel-title">Danh sách nhân sự</h2>
-          <p>Toàn bộ nhân viên đã đăng ký khuôn mặt trong hệ thống.</p>
+          <p>{onReenroll
+            ? 'Toàn bộ nhân viên đã đăng ký khuôn mặt trong hệ thống.'
+            : 'Để thêm nhân sự hoặc cập nhật ảnh khuôn mặt, vào Tổng danh sách nhân sự nội bộ trên ECO.'}</p>
         </div>
-        <span className="step-pill">Quyền quản trị</span>
+        <span className="step-pill">{onReenroll ? 'Quyền quản trị' : 'Chỉ xem'}</span>
       </div>
 
       <form className="personnel-filters" onSubmit={event => { event.preventDefault(); setReload(value => value + 1) }}>
@@ -106,7 +108,7 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
                 <TableHeader>Mã NV</TableHeader>
                 <TableHeader>Họ và tên</TableHeader>
                 <TableHeader>Khuôn mặt</TableHeader>
-                <TableHeader>Thao tác</TableHeader>
+                {onReenroll && <TableHeader>Thao tác</TableHeader>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -121,9 +123,11 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
                       ? <Tag type="warm-gray" size="md">Cần cập nhật</Tag>
                       : <Tag type="green" size="md">Đã đăng ký</Tag>}
                   </TableCell>
-                  <TableCell data-label="Thao tác">
-                    <Button kind="ghost" size="sm" type="button" onClick={() => onReenroll(employee)}>Cập nhật ảnh</Button>
-                  </TableCell>
+                  {onReenroll && (
+                    <TableCell data-label="Thao tác">
+                      <Button kind="ghost" size="sm" type="button" onClick={() => onReenroll(employee)}>Cập nhật ảnh</Button>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
