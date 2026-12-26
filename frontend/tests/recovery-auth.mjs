@@ -42,6 +42,11 @@ test('production access key is sent in headers and kiosk has no enrollment contr
   const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL })
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } })
+    // Reproduce the kiosk login failure on browsers without static signal helpers.
+    await page.addInitScript(() => {
+      Object.defineProperty(AbortSignal, 'any', { value: undefined })
+      Object.defineProperty(AbortSignal, 'timeout', { value: undefined })
+    })
     const key = 'synthetic-kiosk-access-key-32-characters'
     await page.route('**/api/session', route => route.fulfill(route.request().headers().authorization === `Bearer ${key}`
       ? { json: { role: 'kiosk', authentication_required: true } }

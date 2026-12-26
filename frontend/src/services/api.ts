@@ -29,8 +29,28 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, options: RequestInit = {}, timeoutMs = 15_000): Promise<T> {
-  const timeout = AbortSignal.timeout(timeoutMs)
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  // Supported by older Safari even when AbortSignal.any and .timeout are absent.
+  const controller = new AbortController()
+  const caller = options.signal
+  const cancel = () => controller.abort()
+  if (caller?.aborted) cancel()
+  else caller?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(cancel, timeoutMs)
+  try {
+    return await sendRequest<T>(path, options, controller.signal)
+  } catch (error) {
+    if (caller?.aborted) throw new DOMException('Đã hủy yêu cầu.', 'AbortError')
+    if (controller.signal.aborted) {
+      throw new ApiError('Máy chủ phản hồi chậm. Kiểm tra kết nối rồi thử lại.', 0, 'timeout')
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+    caller?.removeEventListener('abort', cancel)
+  }
+}
+
+async function sendRequest<T>(path: string, options: RequestInit, signal: AbortSignal): Promise<T> {
   const headers = new Headers(options.headers)
   const key = getAccessKey()
   if (key && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${key}`)
@@ -38,10 +58,7 @@ async function request<T>(path: string, options: RequestInit = {}, timeoutMs = 1
   try {
     response = await fetch(`${API_URL}${path}`, { ...options, headers, signal, cache: 'no-store' })
   } catch {
-    if (options.signal?.aborted) throw new DOMException('Đã hủy yêu cầu.', 'AbortError')
-    throw new ApiError(timeout.aborted
-      ? 'Máy chủ phản hồi chậm. Kiểm tra kết nối rồi thử lại.'
-      : 'Không kết nối được máy chủ chấm công. Kiểm tra kết nối.', 0, timeout.aborted ? 'timeout' : 'network')
+    throw new ApiError('Không kết nối được máy chủ chấm công. Kiểm tra kết nối.', 0, 'network')
   }
   if (!response.ok) {
     let message = `Yêu cầu thất bại (mã ${response.status}).`
