@@ -8,6 +8,17 @@ import { validatePolicy } from '../enrollment/quality'
 import { ApiError, getEnrollmentPolicy, validateEnrollmentPhoto } from '../services/api'
 
 type State = 'idle' | 'loading' | 'capturing' | 'checking' | 'paused' | 'review' | 'error'
+const ROTATIONS = [0, 90, 180, 270] as const
+const ROTATION_KEY = 'attendly.enrollment-camera-rotation'
+const sideways = (angle: number) => angle === 90 || angle === 270
+function readRotation() {
+  try {
+    const saved = Number(localStorage.getItem(ROTATION_KEY))
+    return ROTATIONS.find(angle => angle === saved) ?? 0
+  } catch {
+    return 0
+  }
+}
 const retryableQuality = new Set(['face_blurry', 'face_dark', 'face_bright', 'face_too_small', 'face_count', 'face_alignment', 'different_faces'])
 const abortError = () => new DOMException('Đã hủy.', 'AbortError')
 const delay = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -30,6 +41,22 @@ export function useAutoEnrollment() {
   const [hint, setHint] = useState('Bắt đầu để tự thu đủ 5 góc khuôn mặt.')
   const [error, setError] = useState<string | null>(null)
   const [frameSize, setFrameSize] = useState({ width: 640, height: 480 })
+  const [rotation, setRotation] = useState(readRotation)
+  const rotationRef = useRef(rotation)
+  const rotationVersion = useRef(0)
+
+  const rotate = useCallback(() => {
+    const next = ROTATIONS[(ROTATIONS.indexOf(rotationRef.current) + 1) % ROTATIONS.length]
+    rotationRef.current = next
+    rotationVersion.current++
+    setRotation(next)
+    if (videoRef.current?.videoWidth) {
+      const { videoWidth, videoHeight } = videoRef.current
+      setFrameSize(sideways(next) ? { width: videoHeight, height: videoWidth } : { width: videoWidth, height: videoHeight })
+    }
+    setProgress(0)
+    try { localStorage.setItem(ROTATION_KEY, String(next)) } catch { /* Optional preference. */ }
+  }, [])
 
   const releasePhotos = useCallback(() => {
     Object.values(photosRef.current).forEach(photo => URL.revokeObjectURL(photo.url))
@@ -101,9 +128,9 @@ export function useAutoEnrollment() {
       const width = Math.min(video.videoWidth, 1280)
       const height = Math.round(width * video.videoHeight / video.videoWidth)
       if (!width || !height) throw new Error('Camera chưa gửi được hình ảnh. Hãy thử lại.')
-      setFrameSize({ width, height }); setState('capturing')
+      setFrameSize(sideways(rotationRef.current) ? { width: height, height: width } : { width, height })
+      setState('capturing')
       const canvas = document.createElement('canvas')
-      canvas.width = width; canvas.height = height
       const context = canvas.getContext('2d')
       if (!context) throw new Error('Trình duyệt không xử lý được ảnh camera.')
       setHint('Giữ khuôn mặt trong khung, chờ camera ổn định ánh sáng…')
@@ -116,33 +143,53 @@ export function useAutoEnrollment() {
         let best: { canvas: HTMLCanvasElement; orientation: Orientation } | null = null
         let qualityAttempts = 0
         let lastFrame = -1, lastNewFrame = performance.now()
-        const deadline = performance.now() + 60_000
+        let deadline = performance.now() + 60_000
+        let poseRotationVersion = rotationVersion.current
         while (active()) {
           const started = performance.now()
+          if (poseRotationVersion !== rotationVersion.current) {
+            poseRotationVersion = rotationVersion.current
+            gate = gateForPose()
+            best = null
+            lastFrame = -1
+            deadline = started + 60_000
+          }
           if (started > deadline) throw new Error('Chưa thu được góc này. Giữ các ảnh đã có, bấm Tiếp tục thu hoặc chụp lại góc cần thiết.')
           if (video.currentTime === lastFrame || video.readyState < 2) {
             if (started - lastNewFrame > 5000) throw new Error('Camera không gửi hình ảnh mới. Kiểm tra camera rồi thử lại.')
             await delay(80, controller.signal); continue
           }
           lastFrame = video.currentTime; lastNewFrame = started
-          context.drawImage(video, 0, 0, width, height)
-          const smallWidth = Math.min(640, width)
-          const bitmap = await createImageBitmap(canvas, { resizeWidth: smallWidth, resizeHeight: Math.round(smallWidth * height / width) })
+          const angle = rotationRef.current
+          const outputWidth = sideways(angle) ? height : width
+          const outputHeight = sideways(angle) ? width : height
+          if (canvas.width !== outputWidth) canvas.width = outputWidth
+          if (canvas.height !== outputHeight) canvas.height = outputHeight
+          context.save()
+          context.translate(outputWidth / 2, outputHeight / 2)
+          context.rotate(angle * Math.PI / 180)
+          context.drawImage(video, -width / 2, -height / 2, width, height)
+          context.restore()
+          const smallWidth = Math.min(640, outputWidth)
+          const bitmap = await createImageBitmap(canvas, { resizeWidth: smallWidth, resizeHeight: Math.round(smallWidth * outputHeight / outputWidth) })
           if (!active()) { bitmap.close(); return }
+          if (poseRotationVersion !== rotationVersion.current) { bitmap.close(); continue }
           const frame = await tracker.analyze(bitmap, performance.now())
           if (!active()) return
+          if (poseRotationVersion !== rotationVersion.current) continue
           const decision = gate.update(frame, performance.now())
           setHint(decision.hint); setProgress(decision.progress)
           if (decision.reset) best = null
           if (decision.replaceBest && frame.orientation) {
             const chosen = document.createElement('canvas')
-            chosen.width = width; chosen.height = height
+            chosen.width = outputWidth; chosen.height = outputHeight
             chosen.getContext('2d')?.drawImage(canvas, 0, 0)
             best = { canvas: chosen, orientation: frame.orientation }
           }
           if (decision.capture && best) {
             const blob = await jpeg(best.canvas)
             if (!active()) return
+            if (poseRotationVersion !== rotationVersion.current) continue
             const file = new File([blob], `${pose}.jpg`, { type: 'image/jpeg' })
             setState('checking'); setHint('Đang kiểm tra chất lượng và đối chiếu khuôn mặt trên máy chủ…')
             qualityAttempts++
@@ -211,5 +258,5 @@ export function useAutoEnrollment() {
     }
   }, [stop, teardown])
 
-  return { videoRef, photos, state, target, progress, hint, error, frameSize, start, stop, clear }
+  return { videoRef, photos, state, target, progress, hint, error, frameSize, rotation, rotate, start, stop, clear }
 }

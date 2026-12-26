@@ -12,12 +12,14 @@ interface Props extends Omit<ReturnType<typeof useAutoEnrollment>, 'start' | 'cl
   onStart: (pose?: PoseId, restart?: boolean) => void
 }
 
-export function AutoCapturePanel({ photos, state, target, progress, hint, error, frameSize, videoRef, stop, disabled, invalidIndex, onStart }: Props) {
+export function AutoCapturePanel({ photos, state, target, progress, hint, error, frameSize, rotation, rotate, videoRef, stop, disabled, invalidIndex, onStart }: Props) {
   const busy = state === 'loading' || state === 'capturing' || state === 'checking'
   const count = POSES.filter(pose => photos[pose.id]).length
   const activePose = POSES.find(pose => pose.id === target) ?? POSES[0]
   const holding = state === 'capturing' && progress > 0
   const launcherRef = useRef<HTMLButtonElement>(null)
+  const aspect = frameSize.width / frameSize.height
+  const sideways = rotation === 90 || rotation === 270
   const Direction = holding ? CheckmarkFilled : state !== 'capturing' ? Camera
     : { front: Camera, left: ArrowLeft, right: ArrowRight, up: ArrowUp, down: ArrowDown }[target]
 
@@ -67,7 +69,10 @@ export function AutoCapturePanel({ photos, state, target, progress, hint, error,
         <div><h3>Thu khuôn mặt</h3>
           {busy ? <span className="capture-count" role="status" aria-live="polite">Đã kiểm tra {count}/5 góc</span> : null}
         </div>
-        <Button className="capture-stop" kind="tertiary" type="button" onClick={stop}>Dừng thu</Button>
+        <div className="capture-session-actions">
+          <Button kind="ghost" size="sm" type="button" disabled={state !== 'capturing'} onClick={rotate}>Xoay 90°</Button>
+          <Button className="capture-stop" kind="tertiary" size="sm" type="button" onClick={stop}>Dừng thu</Button>
+        </div>
       </div>
       <ModalBody className="capture-session-body">
         <div className={`capture-stage${holding ? ' holding' : ''}`} data-pose={target}>
@@ -76,8 +81,17 @@ export function AutoCapturePanel({ photos, state, target, progress, hint, error,
             <strong>{state === 'loading' ? 'Đang chuẩn bị camera…' : state === 'checking' ? `Đang kiểm tra · ${activePose.label}` : activePose.instruction}</strong>
           </div>
           <div className="capture-video-area">
-            <div className="camera-frame enrollment-camera" style={{ aspectRatio: `${frameSize.width} / ${frameSize.height}`, '--capture-aspect': frameSize.width / frameSize.height } as CSSProperties}>
-              <video ref={videoRef} muted playsInline disablePictureInPicture disableRemotePlayback aria-label="Camera đăng ký trực tiếp" className="mirrored-preview" />
+            <div className="camera-frame enrollment-camera" style={{ aspectRatio: aspect, '--capture-aspect': aspect } as CSSProperties}>
+              <video ref={videoRef} muted playsInline disablePictureInPicture disableRemotePlayback
+                aria-label="Camera đăng ký trực tiếp" className="mirrored-preview"
+                style={rotation ? {
+                  inset: 'auto',
+                  top: '50%',
+                  left: '50%',
+                  width: sideways ? `${100 / aspect}%` : '100%',
+                  height: sideways ? `${100 * aspect}%` : '100%',
+                  transform: `translate(-50%, -50%) scaleX(-1) rotate(${rotation}deg)`,
+                } : undefined} />
               {busy ? <div className="enrollment-guide" aria-hidden="true"><span /></div> : null}
             </div>
           </div>

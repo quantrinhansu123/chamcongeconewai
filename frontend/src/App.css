@@ -321,6 +321,8 @@
 .capture-dialog .cds--modal-container-body { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .capture-session-header { display: flex; align-items: center; justify-content: space-between; gap: var(--cds-spacing-05); padding: var(--cds-spacing-05) var(--cds-spacing-06); flex-shrink: 0; }
 .capture-session-header h3 { margin: 0; }
+.capture-session-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--cds-spacing-02); }
+.capture-session-actions .cds--btn { padding-inline: var(--cds-spacing-04); white-space: nowrap; }
 .capture-session-header .capture-count { display: block; margin-top: .25rem; color: var(--muted); }
 .capture-stop { flex-shrink: 0; }
 .capture-dialog .capture-session-body { display: flex; flex: 1; flex-direction: column; gap: var(--cds-spacing-05); padding: 0 var(--cds-spacing-06) var(--cds-spacing-06); margin: 0; min-height: 0; overflow: hidden; }
