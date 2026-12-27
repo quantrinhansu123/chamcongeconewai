@@ -23,11 +23,13 @@ Compose mặc định SQLite một máy. Nếu dùng Supabase, thêm biến môi
 
 ## Theo dõi và giới hạn tải
 
-- `/healthz`: process còn phục vụ HTTP; `/readyz`: model đã nạp, gallery còn hạn và đọc được kho dữ liệu. Probe không yêu cầu API key, không trả nhân viên/vector.
+- `/healthz` kiểm tra tiến trình HTTP. `/readyz` kiểm tra model và danh sách đã nạp thành công. Các lần kiểm tra này không truy vấn Supabase và không xác nhận kết nối hiện tại tới cơ sở dữ liệu.
+- Chạy một worker như Dockerfile của ECO. Đồng bộ thủ công chỉ cập nhật RAM của tiến trình nhận yêu cầu. Không dùng cấu hình nhiều worker khi chưa có cơ chế phân phối thay đổi. Hai biến cũ `FACE_GALLERY_REFRESH_SECONDS` và `FACE_GALLERY_MAX_AGE_SECONDS` không còn tác dụng.
+- Nếu đồng bộ thất bại, kiểm tra kết nối Supabase và bấm **Đồng bộ khuôn mặt** lại. Nếu trình duyệt báo quá thời gian, bấm **Làm mới** để kiểm tra thời điểm đồng bộ trước khi thử lại. Khi trạm đã mở từ lúc chưa có mẫu nào, tải lại trang trạm sau khi lưu mẫu đầu tiên.
 - Header `Server-Timing`, log `http_completed`, `vision_completed` có thời gian theo stage. `FACE_LOG_LEVEL=INFO` mặc định; đặt `WARNING` để giảm log khi đã vận hành ổn định. Không đưa ảnh hoặc bearer key vào hệ thống log phía proxy.
 - 429 là giới hạn inference có chủ đích. UI backoff, chỉ gửi ảnh mới, giữ UUID nếu chưa rõ kết quả. Nếu nhiều camera liên tục nhận 429, cần đo lại trên server thật rồi tăng tài nguyên/worker hoặc chia trạm, không giảm bảo vệ dữ liệu.
 - 503: kho dữ liệu/ảnh/gallery/model chưa sẵn sàng. Pending không được coi là đã chấm công. Retry cùng UUID hoặc tra `/api/recognition-requests/{uuid}`.
-- Chạy một worker trước. Nhiều worker nhân bản bộ model và gallery; Supabase SQL bảo vệ ghi qua giao dịch, SQLite chỉ phù hợp cùng host/volume local, không đặt DB WAL trên NFS/SMB.
+- Supabase SQL bảo vệ thao tác ghi qua giao dịch. SQLite chỉ phù hợp cùng host/volume local, không đặt DB WAL trên NFS/SMB.
 - Kiểm tra dung lượng đĩa định kỳ. Ảnh minh chứng là phần tăng dung lượng chính; hiện chưa có tự xóa ảnh hay lịch lưu trữ. Thiết lập thời hạn lưu theo quy trình của đơn vị và sao lưu trước khi dọn.
 
 200 hồ sơ ×5 template không phải tải lớn cho tìm kiếm RAM. Số camera và số lượt/giây mới quyết định tải. Chưa đo GPU hoặc máy chủ của đơn vị.

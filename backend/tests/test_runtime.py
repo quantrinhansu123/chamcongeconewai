@@ -153,6 +153,130 @@ class RuntimeTests(unittest.TestCase):
             store.update_face.assert_called_once()
             self.assertEqual(store.update_face.call_args.args[0], "ECO01")
 
+    def test_manual_sync_is_private_atomic_and_incremental(self):
+        import httpx
+        from backend.runtime.supabase import SupabaseStore
+
+        settings = replace(self.settings, storage_backend="supabase", supabase_url="https://example.test",
+                           supabase_secret_key="test", admin_key="a" * 32, kiosk_key="k" * 32)
+        item = dict(employee_id="HN001", eco_code="HN001", name="Example", active=True, enrolled=True,
+                    face_updated_at=self.now.isoformat(), created_at=self.now.isoformat(), face_model=MODEL_ID)
+        rows = [item, {**item, "employee_id": "HN002", "active": False},
+                {**item, "employee_id": "HN003", "enrolled": False}]
+        calls = []
+        loaded = []
+        incomplete = False
+
+        def handler(req):
+            self.assertEqual(req.url.path, "/rest/v1/eco_clock_directory")
+            params = req.url.params
+            calls.append(params)
+            if "face_templates" not in params["select"]:
+                self.assertNotIn("face_profiles", params["select"])
+                self.assertNotIn("face_encoding", params["select"])
+                return httpx.Response(200, json=rows)
+            loaded.append(params["employee_id"])
+            self.assertEqual(params["active"], "is.true")
+            data = [{**row, "face_templates": [self.vision.vector.tolist()]} for row in rows
+                    if row["employee_id"] in params["employee_id"]]
+            return httpx.Response(200, json=[] if incomplete else data)
+
+        store = SupabaseStore(httpx.Client(base_url=settings.supabase_url, transport=httpx.MockTransport(handler)))
+        with TestClient(create_app(settings, vision=self.vision, store=store, clock=lambda: self.now)) as client:
+            core = client.app.state.core
+            self.assertEqual(loaded, ['in.("HN001")'])
+            self.assertEqual(client.post("/api/gallery/sync").status_code, 401)
+            client.headers["Authorization"] = "Bearer " + "k" * 32
+            self.assertEqual(client.get("/api/gallery").status_code, 403)
+            self.assertEqual(client.post("/api/gallery/sync").status_code, 403)
+            client.headers["Authorization"] = "Bearer " + "a" * 32
+            self.assertTrue(client.get("/api/session").json()["can_sync_faces"])
+            core.gallery._snapshot = replace(core.gallery.snapshot(), refreshed_at=self.now - timedelta(days=2))
+            for _ in range(3):
+                self.assertEqual(client.get("/readyz").status_code, 200)
+                self.assertEqual(client.get("/api/identify/status").status_code, 200)
+                response = client.get("/api/gallery").json()
+                self.assertEqual(response["ready_count"], 1)
+                self.assertEqual(len(response["employees"]), 2)
+                self.assertEqual(set(response["employees"][0]), {"employee_id", "eco_code", "name", "requires_reenrollment"})
+            with core._enrollment_lock:
+                self.assertEqual(client.post("/api/gallery/sync").status_code, 409)
+            self.assertEqual(len(calls), 2)
+            item["name"] = "Updated"
+            result = client.post("/api/gallery/sync").json()
+            self.assertEqual(result["employees"][0]["name"], "Updated")
+            self.assertEqual(len(loaded), 1)
+            item["face_updated_at"] = (self.now + timedelta(minutes=1)).isoformat()
+            self.assertEqual(client.post("/api/gallery/sync").status_code, 200)
+            self.assertEqual(loaded, ['in.("HN001")'] * 2)
+            previous = core.gallery.snapshot()
+            rows[2]["enrolled"] = True
+            incomplete = True
+            self.assertEqual(client.post("/api/gallery/sync").status_code, 503)
+            self.assertIs(core.gallery.snapshot(), previous)
+            self.assertTrue(client.get("/api/identify/status").json()["has_compatible_employees"])
+            incomplete = False
+            item["active"] = False
+            self.assertEqual(client.post("/api/gallery/sync").json()["ready_count"], 1)
+            self.assertEqual(loaded[-1], 'in.("HN003")')
+            self.assertEqual(core.gallery.snapshot().person_ids, ("HN003",))
+
+    def test_eco_enrollment_reuses_write_response_and_disables_replaced_sessions(self):
+        from unittest.mock import Mock
+        from backend.runtime.supabase import SupabaseStore
+
+        settings = replace(self.settings, storage_backend="supabase", supabase_url="https://example.test",
+                           supabase_secret_key="test", admin_key="a" * 32)
+        store = Mock(spec=SupabaseStore)
+        record = dict(employee_id="HN001", eco_code="HN001", name="Example", active=True, enrolled=False,
+                      face_updated_at=None, created_at=self.now.isoformat(), face_model=None)
+        store.list_employees.side_effect = lambda: [record.copy()]
+        store.is_current_employee.return_value = True
+        store.get_employee_attendance.return_value = None
+
+        def save(employee):
+            record.update(enrolled=True, face_model=employee["face_model"], face_updated_at=employee["face_updated_at"])
+            return employee
+
+        store.create_employee.side_effect = save
+        store.update_face.side_effect = lambda key, changes: save(dict(employee_id=key, **changes))
+        with TestClient(create_app(settings, vision=self.vision, store=store, clock=lambda: self.now)) as client:
+            client.headers["Authorization"] = "Bearer " + "a" * 32
+            files = {"image": ("test.jpg", b"image", "image/jpeg")}
+            for n in range(2):
+                store._call.return_value = record.copy()
+                response = client.post("/api/eco/face", headers={"x-eco-ticket": str(n) * 64},
+                                       data={"consent": "true"}, files=files)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(client.get("/api/gallery").json()["ready_count"], 1)
+                if n == 0:
+                    token = client.post("/api/identify", files=files).json()["session_token"]
+                    self.assertTrue(token)
+                    self.now += timedelta(seconds=1)
+                    self.vision.vector = np.roll(self.vision.vector, 1)
+            self.assertEqual(client.get("/api/me", headers={"X-Employee-Session": token}).status_code, 401)
+            self.assertEqual(client.post("/api/identify", files=files).json()["status"], "identified")
+            store.load_faces.assert_not_called()
+
+    def test_revoked_eco_record_blocks_sessions_and_matches_before_manual_sync(self):
+        from unittest.mock import Mock
+        from backend.runtime.supabase import SupabaseStore
+
+        self.enroll()
+        core = self.client.app.state.core
+        files = {"image": ("test.jpg", b"image", "image/jpeg")}
+        token = self.client.post("/api/identify", files=files).json()["session_token"]
+        fake = Mock(spec=SupabaseStore)
+        fake.is_current_employee.return_value = False
+        with patch.object(core, "store", fake):
+            self.assertEqual(self.client.post("/api/identify", files=files).json()["status"], "unmatched")
+            self.assertEqual(self.client.post("/api/identify/batch", files=files).json()["identified"], [])
+            result = self.client.post("/api/me/punch", headers={"X-Employee-Session": token},
+                                      json={"request_id": str(uuid4()), "action": "in"})
+            self.assertEqual(result.status_code, 401)
+            fake.get_employee_attendance.assert_not_called()
+            fake.reserve.assert_not_called()
+
     def test_custom_employee_code_and_validation(self):
         def register(code, name):
             return self.client.post("/api/employees", data={"name": name, "consent": "true", "employee_code": code}, files={"image": ("test.jpg", b"fake", "image/jpeg")})
@@ -1431,13 +1555,14 @@ class GalleryAndVisionTests(unittest.TestCase):
                 return [e]
 
         gallery = Gallery(Store(), v)
+        with self.assertRaises(AppError):
+            gallery.snapshot()
         gallery.refresh()
         self.assertEqual(gallery.match(v.vector, threshold=0.5, margin=0.08)[0], "emp_001")
         with self.assertRaises(ValueError):
             gallery.snapshot().matrix[0, 0] = 0
-        gallery._snapshot = replace(gallery.snapshot(), refreshed_at=-1000)
-        with self.assertRaises(AppError):
-            gallery.snapshot()
+        gallery._snapshot = replace(gallery.snapshot(), refreshed_at=datetime.now(timezone.utc) - timedelta(days=7))
+        self.assertEqual(gallery.match(v.vector, threshold=0.5, margin=0.08)[0], "emp_001")
 
     def test_decoder_rejects_invalid_or_excessive_dimensions(self):
         with self.assertRaises(AppError):

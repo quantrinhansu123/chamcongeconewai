@@ -12,7 +12,7 @@ import { Stations } from './components/Stations'
 import { PersonnelList } from './components/PersonnelList'
 import { EnrollmentTab } from './components/EnrollmentTab'
 import { SessionGate, type SessionControls } from './components/SessionGate'
-import type { EmployeeAttendance, Session } from './types/face'
+import type { GalleryEmployee, Session } from './types/face'
 import './App.css'
 
 type ActiveTab = 'enrollment' | 'attendance' | 'records' | 'timesheet' | 'personnel'
@@ -58,7 +58,7 @@ function App() {
 function Workspace({ session, controls }: { session: Session; controls: SessionControls }) {
   const [{ path, adminNavigation }, setNavigation] = useState(readNavigation)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [editing, setEditing] = useState<EmployeeAttendance | null>(null)
+  const [editing, setEditing] = useState<GalleryEmployee | null>(null)
   const [adminModalOpen, setAdminModalOpen] = useState(false)
   const [adminKey, setAdminKey] = useState('')
   const [adminError, setAdminError] = useState('')
@@ -103,7 +103,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [menuOpen])
 
-  const navigateTo = (nextPath: string, employee: EmployeeAttendance | null = null, keepAdminTabs = showAdminTabs) => {
+  const navigateTo = (nextPath: string, employee: GalleryEmployee | null = null, keepAdminTabs = showAdminTabs) => {
     const state = keepAdminTabs || nextPath === ADMIN_PATH ? { attendlyAdminNavigation: true } : null
     if (window.location.pathname !== nextPath) {
       window.history.pushState(state, '', nextPath)
@@ -321,6 +321,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                 <>
                 <Stations />
                 <PersonnelList
+                  canSync={session.can_sync_faces === true}
                   onReenroll={localEnrollment ? employee => navigateTo(TAB_PATHS.enrollment, employee) : undefined}
                   onRequestAdminLogin={session.authentication_required ? openAdminModal : undefined}
                 />

@@ -75,8 +75,14 @@ Máy chủ ghi giờ theo `Asia/Ho_Chi_Minh`; đồng bộ đồng hồ/NTP khi 
 - SQLite + ảnh: `backend/data/runtime/`. Model: `backend/models/`. Các thư mục này không đưa lên Git.
 - Không tự chuyển 128 chiều sang 512 chiều. [Hướng dẫn nhập CSV, Supabase và quay lại dlib](docs/MIGRATION.md).
 - [Docker Compose, HTTPS, sao lưu và vận hành](docs/OPERATIONS.md). Để dùng camera từ máy khác/điện thoại, cần HTTPS.
-- `/healthz`: tiến trình; `/readyz`: model, gallery và kết nối kho dữ liệu; `/docs`: hợp đồng API. API nghiệp vụ yêu cầu Bearer key khi bật xác thực.
-- Đầu vào ảnh JPEG/PNG, tối đa 5 MB/ảnh, 12 triệu pixel. Gallery quá hạn đồng bộ thì từ chối chấm công thay vì dùng dữ liệu cũ vô thời hạn.
+- `/healthz` kiểm tra tiến trình. `/readyz` kiểm tra model và danh sách nhận diện trong RAM. Cả hai đều không gọi Supabase. Xem hợp đồng API tại `/docs`.
+- Đầu vào ảnh JPEG/PNG, tối đa 5 MB/ảnh, 12 triệu pixel.
+
+### Đồng bộ khuôn mặt ECO
+
+Thêm nhân sự và lưu ảnh trên ECO. Khi lưu ảnh, máy chủ chấm công cập nhật danh sách nhận diện ngay. Sau khi đổi thông tin, liên kết hồ sơ hoặc thay đổi trạng thái nhân sự, quản trị viên mở **Danh sách nhân sự → Đồng bộ khuôn mặt**. Kiểm tra số người sẵn sàng và giờ đồng bộ theo giờ Việt Nam.
+
+**Làm mới** trên trang nhân sự chỉ đọc danh sách đang dùng trong RAM. **Làm mới** trên trang chấm công tải lại các lượt trong khoảng ngày đang chọn. Không có lịch tải lại mỗi 30 giây.
 
 ## Kiểm tra
 

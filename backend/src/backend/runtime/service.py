@@ -14,15 +14,17 @@ import numpy as np
 
 from .assets import LEGACY_MODEL_ID
 from .errors import AppError
-from .gallery import Gallery
+from .gallery import Gallery, Snapshot
 from .settings import Settings
 from .store import replace_profile
+from .supabase import SupabaseStore
 
 
 @dataclass(frozen=True)
 class PersonalSession:
     token_hash: str
     employee_id: str
+    face_updated_at: str | None
     station_role: str
     issued_at: datetime
     expires_at: datetime
@@ -35,7 +37,7 @@ class AttendanceApplication:
     def __init__(self, settings: Settings, store, photos, vision, clock=None):
         self.settings, self.store, self.photos, self.vision = settings, store, photos, vision
         self.clock = clock or (lambda: datetime.now(ZoneInfo(settings.timezone)))
-        self.gallery = Gallery(store, vision, settings.gallery_max_age_seconds)
+        self.gallery = Gallery(store, vision)
         self._enrollment_lock = Lock()
         self._preflight_lock = Lock()
         self._receipts = OrderedDict()
@@ -46,6 +48,15 @@ class AttendanceApplication:
     def warm_up(self):
         self.vision.warm_up()
         self.gallery.refresh()
+
+    def sync_gallery(self):
+        if not self._enrollment_lock.acquire(blocking=False):
+            raise AppError("sync_busy", "Đang cập nhật khuôn mặt. Vui lòng thử lại sau.", 409)
+        try:
+            self.gallery.refresh()
+            return self.gallery.status()
+        finally:
+            self._enrollment_lock.release()
 
     def close(self):
         self.photos.close()
@@ -80,6 +91,17 @@ class AttendanceApplication:
             (item for item in self.gallery.snapshot().employees if item["employee_id"] == employee_id),
             None,
         )
+
+    def _eligible_employee(self, employee_id: str, snapshot: Snapshot) -> dict | None:
+        # Match and authorize the same version even if a sync finishes during inference.
+        employee = next((e for e in snapshot.employees if e["employee_id"] == employee_id), None)
+        if not employee or not employee["active"] or not employee["compatible"]:
+            return None
+        if isinstance(self.store, SupabaseStore) and not self.store.is_current_employee(employee):
+            return None
+        if self.gallery.snapshot() is not snapshot and self._snapshot_employee(employee_id) != employee:
+            return None
+        return employee
 
     def attendance_records(self, start: str, end: str, limit: int, *, employee_id: str | None = None):
         """Saved attendance rows only; names come from the public gallery metadata."""
@@ -213,7 +235,7 @@ class AttendanceApplication:
                 if new_employee_id is not None:
                     employee_data["employee_id"] = new_employee_id
                 employee = self.store.create_employee(replace_profile(employee_data, changes))
-            self.gallery.refresh()
+            self.gallery.refresh(saved_employee=employee)
         return dict(
             employee_id=employee["employee_id"],
             name=target["name"] if target and target.get("eco_code") else employee["name"],
@@ -249,14 +271,15 @@ class AttendanceApplication:
         faces = []
         match = None
         for face in analysis.faces:
+            snapshot = self.gallery.snapshot()
             employee_id, distance = self.gallery.match(
                 face.embedding, threshold=self.settings.cosine_threshold, margin=self.settings.recognition_margin
             )
-            employee = self._snapshot_employee(employee_id) if employee_id else None
+            employee = self._eligible_employee(employee_id, snapshot) if employee_id else None
             top, right, bottom, left = face.location
             faces.append(
                 dict(
-                    employee_id=employee_id,
+                    employee_id=employee_id if employee else None,
                     name=employee["name"] if employee else "Chưa nhận diện",
                     distance=distance,
                     location=dict(top=top, right=right, bottom=bottom, left=left),
@@ -280,6 +303,7 @@ class AttendanceApplication:
         session = PersonalSession(
             token_hash=token_hash,
             employee_id=employee["employee_id"],
+            face_updated_at=employee["face_updated_at"],
             station_role=station_role,
             issued_at=now,
             expires_at=expires_at,
@@ -350,6 +374,7 @@ class AttendanceApplication:
 
         ready_indices = [idx for idx, f in enumerate(analyzed_faces) if f.status == "ready" and f.embedding is not None]
         ready_embeddings = [analyzed_faces[idx].embedding for idx in ready_indices]
+        snapshot = self.gallery.snapshot()
         batch_matches = (
             self.gallery.match_batch(
                 ready_embeddings,
@@ -412,7 +437,7 @@ class AttendanceApplication:
                 continue
 
             employee_id, distance = match_by_index.get(idx, (None, None))
-            employee = self._snapshot_employee(employee_id) if employee_id else None
+            employee = self._eligible_employee(employee_id, snapshot) if employee_id else None
             if employee is None:
                 faces_out.append(
                     dict(
@@ -495,7 +520,10 @@ class AttendanceApplication:
                 raise expired_error
             if session.station_role != station_role:
                 raise expired_error
-        if self._snapshot_employee(session.employee_id) is None:
+        employee = self._eligible_employee(session.employee_id, self.gallery.snapshot())
+        if not employee or employee["face_updated_at"] != session.face_updated_at:
+            with self._session_lock:
+                self._personal_sessions.pop(token_hash, None)
             raise expired_error
         return session
 

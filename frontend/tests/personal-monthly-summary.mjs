@@ -685,7 +685,12 @@ test('personal monthly summary implements Mon-Fri/Sat work units, late hours, un
     const first480 = today !== currentFirst && firstDow !== 0 ? firstWorkUnit * 480 : 0
     const today480AfterPunch = currentDow === 0 ? 0 : Math.max(0, (currentDow === 6 ? 240 : 480) - 30)
     const expectedUnitsAfterPunch = Math.round(((first480 + today480AfterPunch) * 10_000) / 480) / 10_000
+    // On Sundays checkout does not change work units. Wait for the refreshed summary, not the old text.
+    const refreshedSummary = page.waitForResponse(response =>
+      response.url().includes('/api/me/attendance/summary') && response.ok())
     await page.locator('.personal-action-bar').getByRole('button', { name: 'Chấm công ra', exact: true }).click()
+    await refreshedSummary
+    await page.locator('.personal-summary-card[aria-busy="false"]').waitFor()
     await page.getByText(`${formatUnitsVi(expectedUnitsAfterPunch)} công`, { exact: true }).waitFor()
     assert.deepEqual(await page.locator('.personal-metric-value').allInnerTexts(), [
       `${formatUnitsVi(expectedUnitsAfterPunch)} công`,

@@ -4,10 +4,10 @@ import { ApiError, enrollEmployee } from '../services/api'
 import { useAutoEnrollment } from '../hooks/useAutoEnrollment'
 import { POSES } from '../enrollment/types'
 import type { PoseId } from '../enrollment/types'
-import type { EmployeeAttendance } from '../types/face'
+import type { GalleryEmployee } from '../types/face'
 import { AutoCapturePanel } from './AutoCapturePanel'
 
-interface Props { onEnrolled: () => void; employee?: EmployeeAttendance | null }
+interface Props { onEnrolled: () => void; employee?: GalleryEmployee | null }
 type Message = { type: 'success' | 'error'; text: string } | null
 
 export function EnrollmentTab({ onEnrolled, employee }: Props) {

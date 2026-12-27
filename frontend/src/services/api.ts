@@ -1,6 +1,6 @@
 import type {
   AttendanceRecords, BatchIdentifyResponse, BatchPunchItemPayload, BatchPunchResponse,
-  EmployeeAttendance, EmployeeCreated, EmployeeTimesheet, IdentifyResponse, IdentifyStatus, MonthlyTimesheet,
+  EmployeeAttendance, EmployeeCreated, EmployeeTimesheet, GalleryStatus, IdentifyResponse, IdentifyStatus, MonthlyTimesheet,
   PersonalMonthlySummaryResponse, PersonalSessionProfile, PunchAction, RecognitionResponse, RequestStatus, Session,
 } from '../types/face'
 import type { EnrollmentValidation, PoseId, QualityPolicy } from '../enrollment/types'
@@ -90,6 +90,9 @@ export const getSession = (signal?: AbortSignal, accessKey?: string) =>
 export const getIdentifyStatus = (signal?: AbortSignal) => request<IdentifyStatus>('/api/identify/status', { signal })
 export const getEnrollmentPolicy = (signal?: AbortSignal) => request<QualityPolicy>('/api/enrollment/policy', { signal })
 export const getEmployees = (signal?: AbortSignal) => request<EmployeeAttendance[]>('/api/employees', { signal })
+export const getGallery = (signal: AbortSignal) => request<GalleryStatus>('/api/gallery', { signal })
+export const syncGallery = (signal: AbortSignal) =>
+  request<GalleryStatus>('/api/gallery/sync', { method: 'POST', signal }, 60_000)
 export const getAttendanceRecords = (start: string, end: string, signal?: AbortSignal) =>
   request<AttendanceRecords>(`/api/attendance/records?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`, { signal })
 export const getMonthlyTimesheet = (month: string, signal?: AbortSignal) =>

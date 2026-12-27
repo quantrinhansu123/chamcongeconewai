@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { Button, InlineNotification, Select, SelectItem, SkeletonText, Tile } from '@carbon/react'
 import { Calendar, EventSchedule, Time } from '@carbon/icons-react'
 import { ApiError, getPersonalAttendanceRecords, getPersonalAttendanceSummary } from '../services/api'
@@ -41,18 +41,20 @@ export function PersonalMonthlySummary({
 
   const months = useMemo(() => listSelectableMonths(initialMonth, 12), [initialMonth])
   const metrics = useMemo(() => buildMonthlyMetrics(summary), [summary])
+  // A repeat match rotates the credential, not the employee's monthly data.
+  const currentToken = useEffectEvent(() => token)
 
   useEffect(() => {
     const controller = new AbortController()
     const fetchSummary = async () => {
       try {
-        return await getPersonalAttendanceSummary(token, selectedMonth, controller.signal)
+        return await getPersonalAttendanceSummary(currentToken(), selectedMonth, controller.signal)
       } catch (err) {
         // Fall back only when an older running backend has not registered the summary route yet.
         if (err instanceof ApiError && err.status === 404 && !controller.signal.aborted) {
           const bounds = monthDateBounds(selectedMonth, todayInZone())
           const recordsResult = await getPersonalAttendanceRecords(
-            token,
+            currentToken(),
             bounds.start,
             bounds.end,
             controller.signal,
@@ -94,7 +96,7 @@ export function PersonalMonthlySummary({
     // oxlint-disable-next-line react/set-state-in-effect
     void load()
     return () => controller.abort()
-  }, [token, employeeId, selectedMonth, refreshKey, manualReload, onSessionExpired])
+  }, [employeeId, selectedMonth, refreshKey, manualReload, onSessionExpired])
 
   const monthLabel = formatMonthLabel(selectedMonth)
 

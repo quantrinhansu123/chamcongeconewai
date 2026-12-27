@@ -87,6 +87,21 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(AppError):
             store.get_request(str(uuid4()))
 
+    def test_active_employee_check_uses_small_projection_and_exact_face_version(self):
+        employee = dict(employee_id="HN001", face_updated_at="2026-12-27T10:12:00.123456+00:00", eco_code="HN001")
+        rows = [{"employee_id": "HN001"}]
+
+        def handler(request):
+            self.assertEqual(request.url.params["select"], "employee_id")
+            self.assertEqual(request.url.params["active"], "is.true")
+            self.assertEqual(request.url.params["face_updated_at"], "eq." + employee["face_updated_at"])
+            return httpx.Response(200, json=rows)
+
+        store = SupabaseStore(self.client(handler))
+        self.assertTrue(store.is_current_employee(employee))
+        rows.clear()
+        self.assertFalse(store.is_current_employee(employee))
+
     def test_duplicate_evidence_preserves_object_and_requires_authenticated_verification(self):
         calls = []
 

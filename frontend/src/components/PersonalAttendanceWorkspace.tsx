@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   Button, InlineNotification, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput,
 } from '@carbon/react'
@@ -91,6 +91,7 @@ export function PersonalAttendanceWorkspace({
   const invalid = rangeError(start, end)
   const busy = loading && !invalid
   const current = today()
+  const currentToken = useEffectEvent(() => token)
 
   useEffect(() => {
     const expiryMs = Date.parse(expiresAt)
@@ -115,7 +116,7 @@ export function PersonalAttendanceWorkspace({
       setLoading(true)
       setHistoryError('')
       try {
-        const result = await getPersonalAttendanceRecords(token, start, end, controller.signal)
+        const result = await getPersonalAttendanceRecords(currentToken(), start, end, controller.signal)
         if (controller.signal.aborted) return
         setRecords(result.records.filter(row => row.employee_id === employee.employee_id))
         setTruncated(result.truncated)
@@ -135,7 +136,7 @@ export function PersonalAttendanceWorkspace({
     // oxlint-disable-next-line react/set-state-in-effect
     void load()
     return () => controller.abort()
-  }, [token, employee.employee_id, start, end, invalid, refreshKey, onEndSession])
+  }, [employee.employee_id, start, end, invalid, refreshKey, onEndSession])
 
   const handlePunch = useCallback(async (action: PunchAction) => {
     if (punching) return

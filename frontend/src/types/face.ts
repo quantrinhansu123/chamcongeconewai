@@ -155,7 +155,19 @@ export interface RecognitionResponse {
 }
 
 export type RequestStatus = RecognitionResponse | { request_id: string; status: 'pending' | 'abandoned' | 'not_found' }
-export interface Session { role: 'admin' | 'kiosk'; authentication_required: boolean; can_enroll_locally?: boolean }
+export interface Session {
+  role: 'admin' | 'kiosk'
+  authentication_required: boolean
+  can_enroll_locally?: boolean
+  can_sync_faces?: boolean
+}
+
+export type GalleryEmployee = Pick<EmployeeAttendance, 'employee_id' | 'name' | 'eco_code' | 'requires_reenrollment'>
+export interface GalleryStatus {
+  synced_at: string
+  ready_count: number
+  employees: GalleryEmployee[]
+}
 
 export type CameraState =
   | 'idle'

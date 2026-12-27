@@ -21,6 +21,19 @@ class EmployeeAttendance(PublicModel):
     requires_reenrollment: bool
 
 
+class GalleryEmployee(PublicModel):
+    employee_id: str
+    eco_code: str | None
+    name: str
+    requires_reenrollment: bool
+
+
+class GalleryStatus(PublicModel):
+    synced_at: datetime
+    ready_count: int
+    employees: list[GalleryEmployee]
+
+
 class AttendanceRecord(PublicModel):
     attendance_date: date
     employee_id: str
@@ -242,6 +255,7 @@ class Session(PublicModel):
     role: Literal["admin", "kiosk"]
     authentication_required: bool
     can_enroll_locally: bool
+    can_sync_faces: bool = False
 
 
 class QualityPolicy(PublicModel):

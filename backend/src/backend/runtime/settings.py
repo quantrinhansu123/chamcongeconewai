@@ -52,8 +52,6 @@ class Settings:
     cpu_threads: int = 1
     max_upload_bytes: int = 5 * 1024 * 1024
     max_image_pixels: int = 12_000_000
-    gallery_refresh_seconds: float = 30
-    gallery_max_age_seconds: float = 120
     min_punch_interval_seconds: int = 30
     pending_timeout_seconds: int = 120
     personal_session_ttl_seconds: int = 300
@@ -74,8 +72,6 @@ class Settings:
             "min_sharpness",
             "min_brightness",
             "max_brightness",
-            "gallery_refresh_seconds",
-            "gallery_max_age_seconds",
         ):
             if not math.isfinite(getattr(self, name)):
                 raise ValueError(f"{name} must be finite")
@@ -106,8 +102,6 @@ class Settings:
             raise ValueError("Invalid face brightness range")
         if self.max_upload_bytes < 1 or self.max_image_pixels < 1:
             raise ValueError("Invalid upload limits")
-        if not 1 <= self.gallery_refresh_seconds < self.gallery_max_age_seconds:
-            raise ValueError("Gallery refresh must be positive and smaller than max age")
         if self.min_punch_interval_seconds < 0 or self.pending_timeout_seconds < 10:
             raise ValueError("Invalid attendance time limits")
         if not 30 <= self.personal_session_ttl_seconds <= 900:
@@ -178,8 +172,6 @@ class Settings:
             cpu_threads=value("FACE_CPU_THREADS", d.cpu_threads, int),
             max_upload_bytes=value("FACE_MAX_UPLOAD_BYTES", d.max_upload_bytes, int),
             max_image_pixels=value("FACE_MAX_IMAGE_PIXELS", d.max_image_pixels, int),
-            gallery_refresh_seconds=value("FACE_GALLERY_REFRESH_SECONDS", d.gallery_refresh_seconds, float),
-            gallery_max_age_seconds=value("FACE_GALLERY_MAX_AGE_SECONDS", d.gallery_max_age_seconds, float),
             min_punch_interval_seconds=value("FACE_MIN_PUNCH_INTERVAL_SECONDS", d.min_punch_interval_seconds, int),
             pending_timeout_seconds=value("FACE_PENDING_TIMEOUT_SECONDS", d.pending_timeout_seconds, int),
             personal_session_ttl_seconds=value(

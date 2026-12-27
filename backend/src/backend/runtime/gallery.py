@@ -1,14 +1,15 @@
 """Atomically published gallery snapshots; lookup never fetches face vectors."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from threading import Lock
-from time import monotonic
 
 import numpy as np
 
 from .assets import LEGACY_MODEL_ID
 from .errors import AppError
 from .store import templates_for
+from .supabase import SupabaseStore
 
 
 @dataclass(frozen=True)
@@ -16,20 +17,56 @@ class Snapshot:
     employees: tuple[dict, ...]
     matrix: np.ndarray
     identities: tuple[str, ...]
-    refreshed_at: float
+    refreshed_at: datetime
     person_ids: tuple[str, ...] = ()
     template_person_idx: np.ndarray | None = None
 
 
 class Gallery:
-    def __init__(self, store, vision, max_age: float = 120):
-        self.store, self.vision, self.max_age = store, vision, max_age
+    def __init__(self, store, vision):
+        self.store, self.vision = store, vision
         self._refresh_lock = Lock()
         self._snapshot = None
 
-    def refresh(self):
+    def _load_changes(self, records, saved_employee):
+        """Reuse only versioned templates. A write response can supply the freshly saved face."""
+        previous = self._snapshot
+        known = {}
+        vectors = {}
+        if previous is not None:
+            known = {e["employee_id"]: e for e in previous.employees}
+            for key, vector in zip(previous.identities, previous.matrix, strict=True):
+                vectors.setdefault(key, []).append(vector)
+        changed = []
+        for row in records:
+            if not row["active"] or not row["enrolled"]:
+                continue
+            key = row["employee_id"]
+            old = known.get(key)
+            if (
+                saved_employee
+                and row["face_updated_at"]
+                and all(row[k] == saved_employee.get(k) for k in ("employee_id", "face_updated_at", "face_model"))
+                and saved_employee.get("face_templates")
+            ):
+                row["face_templates"] = saved_employee["face_templates"]
+            elif (
+                old and old["compatible"] and row["face_updated_at"]
+                and all(row[k] == old[k] for k in ("face_updated_at", "created_at", "face_model", "eco_code"))
+            ):
+                row["face_profiles"] = {self.vision.model_id: vectors[key]}
+            else:
+                changed.append(row)
+        if changed:
+            self.store.load_faces(changed)
+
+    def refresh(self, *, saved_employee=None):
         with self._refresh_lock:
             records = self.store.list_employees()
+            if len({row["employee_id"] for row in records}) != len(records):
+                raise AppError("invalid_gallery", "Danh sách nhân sự bị trùng mã. Vui lòng kiểm tra lại.", 503)
+            if isinstance(self.store, SupabaseStore):
+                self._load_changes(records, saved_employee)
             matrix, identities, employees = [], [], []
             person_ids, template_person_idx = [], []
             person_map: dict[str, int] = {}
@@ -48,6 +85,8 @@ class Gallery:
                         "hire_date": employee.get("hire_date"),
                         "termination_date": employee.get("termination_date"),
                         "created_at": employee.get("created_at"),
+                        "face_model": employee.get("face_model"),
+                        "face_updated_at": employee.get("face_updated_at"),
                     }
                 )
                 if not templates:
@@ -80,16 +119,28 @@ class Gallery:
                 tuple(employees),
                 values,
                 tuple(identities),
-                monotonic(),
+                datetime.now(UTC),
                 tuple(person_ids),
                 idx_arr,
             )
 
     def snapshot(self) -> Snapshot:
         value = self._snapshot
-        if value is None or monotonic() - value.refreshed_at > self.max_age:
+        if value is None:
             raise AppError("gallery_unavailable", "Danh sách khuôn mặt chưa được đồng bộ. Vui lòng thử lại.", 503)
         return value
+
+    def status(self):
+        snapshot = self.snapshot()
+        return dict(
+            synced_at=snapshot.refreshed_at,
+            ready_count=len(snapshot.person_ids),
+            employees=[
+                dict(employee_id=e["employee_id"], eco_code=e["eco_code"], name=e["name"],
+                     requires_reenrollment=not e["compatible"])
+                for e in snapshot.employees if e["active"]
+            ],
+        )
 
     def match(self, embedding, *, threshold: float, margin: float, exclude: str | None = None):
         snapshot = self.snapshot()

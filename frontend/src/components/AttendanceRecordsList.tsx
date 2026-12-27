@@ -11,7 +11,6 @@ import {
 
 const ZONE = 'Asia/Ho_Chi_Minh'
 const MAX_DAYS = 93
-const REFRESH_MS = 30_000
 
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(new Date())
 const dayNumber = (value: string) => Date.UTC(+value.slice(0, 4), +value.slice(5, 7) - 1, +value.slice(8, 10)) / 86_400_000
@@ -69,31 +68,25 @@ export function AttendanceRecordsList({ canChooseDates }: { canChooseDates: bool
   useEffect(() => {
     if (invalid) return
     const controller = new AbortController()
-    let timeout: number | undefined
-    const load = async (silent: boolean) => {
-      if (!silent) { setLoading(true); setError('') }
+    const load = async () => {
+      setLoading(true)
+      setError('')
       try {
-        if (!silent || !document.hidden) {
-          const result = await getAttendanceRecords(start, end, controller.signal)
-          if (controller.signal.aborted) return
-          setRecords(result.records)
-          setTruncated(result.truncated)
-          setError('')
-          setLoading(false)
-        }
+        const result = await getAttendanceRecords(start, end, controller.signal)
+        if (controller.signal.aborted) return
+        setRecords(result.records)
+        setTruncated(result.truncated)
       } catch (err) {
         if (controller.signal.aborted) return
-        if (!silent) { setRecords([]); setTruncated(false) }
+        setRecords([])
+        setTruncated(false)
         setError(err instanceof Error ? err.message : 'Không tải được danh sách chấm công.')
       } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-          if (end >= today()) timeout = window.setTimeout(() => void load(true), REFRESH_MS)
-        }
+        if (!controller.signal.aborted) setLoading(false)
       }
     }
-    void load(false)
-    return () => { controller.abort(); if (timeout !== undefined) window.clearTimeout(timeout) }
+    void load()
+    return () => controller.abort()
   }, [start, end, invalid, reload])
 
   const search = query.trim().toLocaleLowerCase('vi-VN')
@@ -101,7 +94,7 @@ export function AttendanceRecordsList({ canChooseDates }: { canChooseDates: bool
     `${row.name} ${row.employee_id}`.toLocaleLowerCase('vi-VN').includes(search)), [records, search])
   const quick = useCallback((days: number) => { setStart(shiftDay(today(), -days)); setEnd(today()) }, [])
   const description = canChooseDates
-    ? 'Các lượt vào/ra đã lưu, mới nhất ở trên.'
+    ? 'Các lượt vào/ra mới nhất ở trên. Nhấn Làm mới để xem lượt vừa ghi nhận.'
     : 'Các lượt vào/ra đã lưu trong ngày hôm nay.'
 
   return <section className="panel" aria-labelledby="records-title">

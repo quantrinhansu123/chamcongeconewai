@@ -1,17 +1,29 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button, InlineNotification, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput,
 } from '@carbon/react'
-import { ApiError, getEmployees } from '../services/api'
-import type { EmployeeAttendance } from '../types/face'
+import { Renew } from '@carbon/icons-react'
+import { ApiError, getEmployees, getGallery, syncGallery } from '../services/api'
+import type { GalleryEmployee, GalleryStatus } from '../types/face'
 
 interface PersonnelListProps {
-  onReenroll?: (employee: EmployeeAttendance) => void
+  canSync: boolean
+  onReenroll?: (employee: GalleryEmployee) => void
   onRequestAdminLogin?: () => void
 }
 
-export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelListProps) {
-  const [employees, setEmployees] = useState<EmployeeAttendance[]>([])
+const localTime = new Intl.DateTimeFormat('vi-VN', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  timeZone: 'Asia/Ho_Chi_Minh',
+})
+
+export function PersonnelList({ canSync, onReenroll, onRequestAdminLogin }: PersonnelListProps) {
+  const [employees, setEmployees] = useState<GalleryEmployee[]>([])
+  const [gallery, setGallery] = useState<GalleryStatus | null>(null)
+  const [syncing, setSyncing] = useState(false)
+  const [synced, setSynced] = useState(false)
+  const [syncError, setSyncError] = useState('')
+  const syncRequest = useRef<AbortController | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [needsAdmin, setNeedsAdmin] = useState(false)
@@ -23,13 +35,17 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
     const load = async () => {
       setLoading(true)
       setError('')
+      setSyncError('')
+      setSynced(false)
       setNeedsAdmin(false)
       try {
-        const result = await getEmployees(controller.signal)
-        if (!controller.signal.aborted) setEmployees(result)
+        const result = canSync ? await getGallery(controller.signal) : null
+        const rows = result?.employees ?? await getEmployees(controller.signal)
+        if (controller.signal.aborted) return
+        setGallery(result)
+        setEmployees(rows)
       } catch (err) {
         if (controller.signal.aborted) return
-        setEmployees([])
         const adminRequired = err instanceof ApiError && err.status === 403 && err.code === 'admin_required'
         setNeedsAdmin(adminRequired)
         setError(
@@ -45,8 +61,35 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
     }
     // oxlint-disable-next-line react/set-state-in-effect
     void load()
-    return () => controller.abort()
-  }, [reload])
+    return () => {
+      controller.abort()
+      syncRequest.current?.abort()
+    }
+  }, [reload, canSync])
+
+  async function synchronize() {
+    if (!canSync || loading || syncRequest.current) return
+    const controller = new AbortController()
+    syncRequest.current = controller
+    setSyncing(true)
+    setSynced(false)
+    setSyncError('')
+    setError('')
+    try {
+      const result = await syncGallery(controller.signal)
+      if (controller.signal.aborted) return
+      setGallery(result)
+      setEmployees(result.employees)
+      setSynced(true)
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setSyncError(err instanceof Error ? err.message : 'Vui lòng kiểm tra kết nối và thử lại.')
+      }
+    } finally {
+      syncRequest.current = null
+      if (!controller.signal.aborted) setSyncing(false)
+    }
+  }
 
   const search = query.trim().toLocaleLowerCase('vi-VN')
   const visible = useMemo(
@@ -66,7 +109,10 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
         <span className="step-pill">{onReenroll ? 'Quyền quản trị' : 'Chỉ xem'}</span>
       </div>
 
-      <form className="personnel-filters" onSubmit={event => { event.preventDefault(); setReload(value => value + 1) }}>
+      <form className="personnel-filters" onSubmit={event => {
+        event.preventDefault()
+        if (!loading && !syncing) setReload(value => value + 1)
+      }}>
         <TextInput
           id="personnel-search"
           type="search"
@@ -75,12 +121,25 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
-        <Button kind="primary" size="md" type="submit" disabled={loading}>Làm mới</Button>
+        <div className="personnel-actions">
+          <Button kind={canSync ? 'tertiary' : 'primary'} size="md" type="submit" disabled={loading || syncing}>Làm mới</Button>
+          {canSync && <Button kind="primary" size="md" type="button" renderIcon={Renew}
+            onClick={synchronize} disabled={loading || syncing}>
+            {syncing ? 'Đang đồng bộ…' : 'Đồng bộ khuôn mặt'}
+          </Button>}
+        </div>
       </form>
 
       <div role="status" aria-live="polite">
+        {gallery && <p className="records-note gallery-status">
+          <strong>{gallery.ready_count} / {gallery.employees.length} nhân sự sẵn sàng nhận diện</strong>
+          <span>{synced ? 'Đồng bộ thành công' : 'Đồng bộ gần nhất'} · <time dateTime={gallery.synced_at}>
+            {localTime.format(new Date(gallery.synced_at))}
+          </time></span>
+        </p>}
+        {syncing && <p className="records-note">Đang đồng bộ khuôn mặt từ ECO…</p>}
         {loading ? <p className="records-note">Đang tải danh sách nhân sự…</p> : null}
-        {!loading && !error && employees.length > 0 ? (
+        {!loading && !error && employees.length > 0 && (!gallery || search) ? (
           <p className="records-note">{visible.length} / {employees.length} nhân sự</p>
         ) : null}
         {!loading && !error && employees.length === 0 ? (
@@ -91,6 +150,10 @@ export function PersonnelList({ onReenroll, onRequestAdminLogin }: PersonnelList
         ) : null}
       </div>
 
+      {syncError && <div className="personnel-error">
+        <InlineNotification kind="error" role="alert" title="Chưa đồng bộ được khuôn mặt"
+          subtitle={syncError} hideCloseButton lowContrast />
+      </div>}
       {error ? (
         <div className="personnel-error">
           <InlineNotification kind="error" role="alert" title="Không tải được danh sách" subtitle={error} hideCloseButton lowContrast />

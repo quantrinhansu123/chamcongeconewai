@@ -39,7 +39,13 @@ ONNX sessions nạp một lần, CPU mặc định 1 luồng/session, OpenCL và
 
 ## Gallery và I/O
 
-Gallery ma trận float32 bất biến, thay tham chiếu sau khi refresh hoàn tất. Nhận diện không tải lại vector. Màn danh sách dùng metadata cache + attendance, không truy vấn vector mỗi lần. Đăng ký/cập nhật refresh ngay; tác vụ nền refresh mỗi 30 giây; quá 120 giây chưa đồng bộ thành công thì từ chối nhận diện/list/readiness. Sau khi sửa trực tiếp DB phải chờ refresh hoặc khởi động lại; sau xóa/quyền khẩn cấp nên khởi động lại để hết cache ngay.
+Máy chủ nạp danh sách nhận diện vào RAM khi khởi động. Ma trận float32 bất biến được thay nguyên khối sau khi kiểm tra xong. Không có lịch tự tải hoặc thời hạn 120 giây. Nếu đồng bộ lỗi, bản đang dùng được giữ nguyên.
+
+Với Supabase, máy chủ đọc thông tin nhân sự và phiên bản trước. Chỉ những nhân sự đang hoạt động, đã đăng ký và chưa có mẫu phù hợp trong RAM mới cần tải dữ liệu nhận diện. Mẫu chỉ được tái sử dụng khi mã, ngày tạo, phiên bản model và `face_updated_at` khớp. Luồng ghi ảnh ECO vẫn cập nhật danh sách khi kiểm tra trùng và sau khi lưu.
+
+Quản trị viên dùng `GET /api/gallery` để xem danh sách đang nạp, thời điểm đồng bộ và số hồ sơ sẵn sàng. `POST /api/gallery/sync` cập nhật từ nguồn dữ liệu và trả cùng cấu trúc. Một yêu cầu đồng bộ đồng thời với đăng ký hoặc đồng bộ khác nhận HTTP 409. Các phản hồi này không chứa vector, tệp ảnh hay lịch sử công.
+
+Trước khi cấp hoặc sử dụng phiên cá nhân, máy chủ xác minh đúng liên kết, trạng thái làm việc và phiên bản khuôn mặt của người đã khớp. Truy vấn này chỉ nhận mã nhân viên. Khi tài khoản ngừng hoạt động hoặc phiên bản ảnh đã thay đổi, phiên cũ không thể ghi công. Lịch sử dùng cho bảng công vẫn giữ nhân sự đã nghỉ.
 
 SQLite dùng WAL, foreign keys và `BEGIN IMMEDIATE` cho ghi. Giao dịch ngắn, không giữ khóa DB trong lúc ONNX hoặc lưu ảnh. Supabase dùng một HTTPX Client pooling; reserve/complete là RPC với khóa giao dịch theo UUID và nhân viên/ngày. Không retry ghi tự động ở transport.
 

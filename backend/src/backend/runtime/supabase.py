@@ -1,6 +1,7 @@
 """Pooled server-only REST transport. Writes are never automatically retried."""
 
 from datetime import datetime
+import json
 
 import httpx
 
@@ -46,13 +47,14 @@ class SupabaseStore:
         self._call("GET", "employees", params={"select": "employee_id", "limit": "1"})
 
     def list_employees(self):
+        """Directory and version stamps only. Gallery requests missing templates separately."""
         result, offset = [], 0
         while True:
             rows = self._call(
                 "GET",
                 "eco_clock_directory",
                 params={
-                    "select": "eco_code,active,enrolled,hire_date,termination_date,employee_id,name,image_filename,created_at,face_encoding,face_templates,face_profiles,face_model,face_updated_at,consented_at",
+                    "select": "eco_code,active,enrolled,hire_date,termination_date,employee_id,name,created_at,face_model,face_updated_at",
                     "eco_code": "not.is.null",
                     "order": "created_at.asc,employee_id.asc",
                     "limit": "500",
@@ -65,6 +67,37 @@ class SupabaseStore:
             if len(rows) < 500:
                 return result
             offset += 500
+
+    def load_faces(self, employees):
+        # Bound both URL size and peak JSON memory on the small Render instance.
+        for offset in range(0, len(employees), 25):
+            batch = {e["employee_id"]: e for e in employees[offset : offset + 25]}
+            keys = ",".join(json.dumps(key, ensure_ascii=False) for key in batch)
+            rows = self._call("GET", "eco_clock_directory", params={
+                "select": "employee_id,face_updated_at,face_model,face_encoding,face_templates,face_profiles",
+                "employee_id": f"in.({keys})", "active": "is.true", "enrolled": "is.true", "eco_code": "not.is.null",
+            })
+            if not isinstance(rows, list):
+                raise unavailable()
+            for row in rows:
+                target = batch.pop(row["employee_id"], None)
+                if (target is None or row["face_updated_at"] != target["face_updated_at"]
+                        or row["face_model"] != target["face_model"]):
+                    raise unavailable()
+                target.update(row)
+            if batch:
+                # Do not publish a partial or mixed-version gallery.
+                raise unavailable()
+
+    def is_current_employee(self, employee):
+        """Verify revocation, employment dates and face replacement without retrieving any vectors."""
+        rows = self._call("GET", "eco_clock_directory", params={
+            "select": "employee_id", "employee_id": "eq." + employee["employee_id"],
+            "eco_code": "eq." + employee["eco_code"], "active": "is.true", "enrolled": "is.true",
+            "face_updated_at": "eq." + employee["face_updated_at"] if employee["face_updated_at"] else "is.null",
+            "limit": "1",
+        })
+        return rows == [{"employee_id": employee["employee_id"]}]
 
     def reviews(self, month):
         result = {}

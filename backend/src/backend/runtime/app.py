@@ -2,7 +2,7 @@ import asyncio
 import calendar
 from hashlib import sha256
 import secrets
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import date as Date
 import hmac
 import json
@@ -29,6 +29,7 @@ from .schemas import (
     BatchPunchResponse,
     EmployeeAttendance,
     EmployeeCreated,
+    GalleryStatus,
     EmployeeTimesheet,
     IdentifyResponse,
     IdentifyStatus,
@@ -112,7 +113,6 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
         configure_logging(settings.log_level)
         core = build_core(settings, vision=vision, store=store, photos=photos, clock=clock)
         application.state.core = core
-        refresher = None
         try:
             await asyncio.to_thread(core.warm_up)
             logger.info(
@@ -122,21 +122,8 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
                 len(core.gallery.snapshot().employees),
             )
 
-            async def refresh_gallery():
-                while True:
-                    await asyncio.sleep(settings.gallery_refresh_seconds)
-                    try:
-                        await asyncio.to_thread(core.gallery.refresh)
-                    except Exception:
-                        logger.error("gallery_refresh_failed; stale snapshots fail closed after configured max age")
-
-            refresher = asyncio.create_task(refresh_gallery())
             yield
         finally:
-            if refresher is not None:
-                refresher.cancel()
-                with suppress(asyncio.CancelledError):
-                    await refresher
             core.close()
 
     application = FastAPI(title="Attendly Attendance API", version="0.2.0", lifespan=lifespan)
@@ -270,19 +257,28 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
 
     @application.get("/readyz")
     def ready(current: Annotated[AttendanceApplication, Depends(core)]):
+        # Render and Docker probe this endpoint frequently. Startup already loaded the store.
         current.gallery.snapshot()
-        current.store.check_health()
         if not current.vision.ready:
             raise AppError("models_unavailable", "Bộ nhận diện chưa sẵn sàng.", 503)
         return {"status": "ready"}
 
-    @application.get("/api/session", response_model=Session)
+    @application.get("/api/session", response_model=Session, response_model_exclude_unset=True)
     def session(current: Annotated[str, Depends(role)]):
         return {
             "role": current,
             "authentication_required": bool(settings.admin_key),
             "can_enroll_locally": current == "admin" and local_enrollment,
+            **({"can_sync_faces": True} if current == "admin" and not local_enrollment else {}),
         }
+
+    @application.get("/api/gallery", dependencies=[Depends(admin)], response_model=GalleryStatus)
+    def gallery_status(current: Annotated[AttendanceApplication, Depends(core)]):
+        return current.gallery.status()
+
+    @application.post("/api/gallery/sync", dependencies=[Depends(admin)], response_model=GalleryStatus)
+    def sync_gallery(current: Annotated[AttendanceApplication, Depends(core)]):
+        return current.sync_gallery()
 
     @application.get("/api/enrollment/policy", dependencies=[Depends(admin)], response_model=QualityPolicy)
     def enrollment_policy():
