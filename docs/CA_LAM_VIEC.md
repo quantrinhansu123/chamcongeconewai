@@ -10,3 +10,7 @@ Trong **Bảng công**, quản trị viên chọn **Giờ làm việc** cạnh t
 ## Triển khai
 
 Với Supabase, chạy `backend/supabase/006_shifts_overtime.sql` sau migration 004 và trước khi cập nhật API. Bản SQLite tự nâng cấp khi khởi động. Kiểm tra bằng `node tools/test-supabase.mjs`, bộ kiểm thử backend và hai kịch bản trình duyệt `eco-time.mjs`, `kiosk-multiface-queue.mjs`.
+
+Trên Render, chọn dịch vụ API `chamcongeconewai` và triển khai commit mới nhất của nhánh `main`. Kiểm tra `/readyz` báo sẵn sàng và `/openapi.json` có `/api/attendance/schedule`, hai thao tác `ot_in`, `ot_out` cùng trường `overtime_allowed_from`. Khi API chưa trả mốc giờ này, nút bắt đầu tăng ca sẽ bị khóa.
+
+Nghiệm thu với ca 08:00–18:00. Chấm vào lúc 08:00 và ra lúc 15:00. Lúc 16:00 nút tăng ca phải bị khóa và API từ chối lượt 3. Từ 18:00 có thể chấm lượt 3. Chấm tăng ca từ 18:01 đến 19:00 được 59 phút, về sớm 180 phút.

@@ -42,6 +42,7 @@ PunchAction = Literal["in", "out", "ot_in", "ot_out"]
 
 
 class EmployeeAttendance(PublicModel):
+    overtime_allowed_from: datetime | None = None
     eco_code: str | None = None
     employee_id: str
     name: str

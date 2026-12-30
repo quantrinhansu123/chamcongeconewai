@@ -1,4 +1,4 @@
-import { nextPunch, punchLabel, punchTime } from '../utils/punch'
+import { canStartOvertime, nextPunch, punchLabel, punchTime } from '../utils/punch'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, InlineNotification } from '@carbon/react'
 import { getIdentifyStatus, logoutPersonalSession, submitBatchPunch } from '../services/api'
@@ -298,7 +298,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
     if (punchingAction !== null) return
     const candidates = queueRef.current.filter(item => {
       if (!singleMode && !item.checked) return false
-      return nextPunch(item.employee) === action
+      return nextPunch(item.employee) === action && (action !== 'ot_in' || canStartOvertime(item.employee, Date.now()))
     })
     if (candidates.length === 0) return
 

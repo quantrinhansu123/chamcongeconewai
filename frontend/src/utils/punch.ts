@@ -19,3 +19,8 @@ export function overtimeText(row: Pick<EmployeeAttendance, 'overtime_start' | 'o
     ? `${start}–${time.format(new Date(row.overtime_end))} · ${row.overtime_minutes ?? 0} phút`
     : `${start} · Thiếu giờ kết thúc`
 }
+
+// A missing cutoff means the station still talks to an older API or needs to identify again.
+export function canStartOvertime(employee: EmployeeAttendance, now: number) {
+  return !!employee.overtime_allowed_from && now >= Date.parse(employee.overtime_allowed_from)
+}

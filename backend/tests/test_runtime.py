@@ -87,6 +87,25 @@ class RuntimeTests(unittest.TestCase):
             files={"image": ("frame.jpg", b"fake", "image/jpeg")},
         )
 
+    def test_early_departure_never_opens_overtime_before_personal_shift_end(self):
+        self.now = self.now.replace(day=16, hour=8, minute=0)
+        employee = self.enroll().json()["employee_id"]
+        schedule = dict(effective_from="2026-11-16", workday_start="08:00", workday_end="18:00",
+                        break_start="11:00", break_end="13:00", saturday_start=None, saturday_end=None)
+        self.assertEqual(self.client.post("/api/attendance/schedule?employee_id=" + employee, json=schedule).status_code, 200)
+        self.assertEqual(self.punch(action="in").status_code, 200)
+        self.now = self.now.replace(hour=15)
+        checkout = self.punch(action="out").json()["attendance"][0]
+        self.assertEqual(checkout["overtime_allowed_from"], "2026-11-16T18:00:00+07:00")
+        self.now = self.now.replace(hour=16)
+        self.assertEqual(self.punch(action="ot_in").status_code, 409)
+        self.now = self.now.replace(hour=18, minute=1)
+        self.assertEqual(self.punch(action="ot_in").status_code, 200)
+        self.now = self.now.replace(hour=19, minute=0)
+        self.assertEqual(self.punch(action="ot_out").status_code, 200)
+        row = self.client.get("/api/attendance/timesheet").json()["employees"][0]
+        self.assertEqual((row["early_leave_minutes"], row["overtime_minutes"]), (180, 59))
+
     def test_shift_and_overtime(self):
         self.now = self.now.replace(day=16, hour=8, minute=10)
         employee = self.enroll().json()["employee_id"]

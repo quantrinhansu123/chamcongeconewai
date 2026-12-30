@@ -6,6 +6,7 @@ export interface EmployeeCreated {
 }
 
 export interface EmployeeAttendance {
+  overtime_allowed_from?: string | null
   eco_code?: string
   employee_id: string
   name: string

@@ -75,12 +75,31 @@ class AttendanceApplication:
             max_identify_faces=1 if self.settings.recognition_mode == "nearest" else self.settings.max_identify_faces,
         )
 
+    def _overtime_from(self, employee_id, day):
+        history = self.store.schedules(employee_id).get(employee_id, [])
+        shift = self._shift_bounds(day, history)
+        return datetime.combine(day, shift[1] if shift else time.min, tzinfo=ZoneInfo(self.settings.timezone))
+
+    def _receipt_with_shift(self, result):
+        rows = result.get("attendance") or []
+        if not rows or not rows[0].get("departed_at") or rows[0].get("overtime_start"):
+            return result
+        day = datetime.fromisoformat(rows[0]["departed_at"]).astimezone(ZoneInfo(self.settings.timezone)).date()
+        try:
+            start = self._overtime_from(rows[0]["employee_id"], day)
+        except AppError:
+            # A schedule lookup must never turn a committed check-out into a failed punch.
+            start = None
+        return {**result, "attendance": [{**rows[0], "overtime_allowed_from": start.isoformat() if start else None}]}
+
     def _public_employee_attendance(self, employee: dict, row: dict | None) -> dict:
         row = row or {}
         return dict(
             employee_id=employee["employee_id"],
             name=employee["name"],
             is_arrive=bool(row.get("arrived_at")),
+            overtime_allowed_from=self._overtime_from(employee["employee_id"], self._timesheet_now().date())
+            if row.get("departed_at") and not row.get("overtime_start") else None,
             arrived_at=row.get("arrived_at"),
             departed_at=row.get("departed_at"),
             overtime_start=row.get("overtime_start"),
@@ -259,7 +278,7 @@ class AttendanceApplication:
         ):
             request = self.store.expire_request(request_id, self.clock())
         if request["status"] == "confirmed":
-            return {**request["result"], "replayed": True}
+            return self._receipt_with_shift({**request["result"], "replayed": True})
         return dict(request_id=request_id, status=request["status"])
 
     @staticmethod
@@ -853,7 +872,7 @@ class AttendanceApplication:
         ):
             request = self.store.expire_request(request_id, self.clock())
         if request["status"] == "confirmed":
-            return {**request["result"], "replayed": True}
+            return self._receipt_with_shift({**request["result"], "replayed": True})
         return dict(request_id=request_id, status=request["status"])
 
     def _record_punch(
@@ -868,10 +887,9 @@ class AttendanceApplication:
     ):
         now = self._timesheet_now()
         if action == "ot_in":
-            history = self.store.schedules(employee_id).get(employee_id, [])
-            shift = self._shift_bounds(now.date(), history)
-            if shift and now.time() < shift[1]:
-                raise AppError("shift_active", f"Chỉ được bắt đầu tăng ca từ {shift[1]:%H:%M}.", 409)
+            allowed = self._overtime_from(employee_id, now.date())
+            if now < allowed:
+                raise AppError("shift_active", f"Chỉ được bắt đầu tăng ca từ {allowed:%H:%M}.", 409)
         if action == "out":
             # An explicit check-out is tied to the recognized person; guard against an accidental immediate repeat.
             saved = self.store.get_employee_attendance(now.date().isoformat(), employee_id)
@@ -891,6 +909,7 @@ class AttendanceApplication:
             result = {**request["result"], "replayed": True}
         else:
             result = self.store.complete(request_id, None)
+        result = self._receipt_with_shift(result)
         with self._receipt_lock:
             self._receipts[request_id] = (monotonic(), result)
             self._receipts.move_to_end(request_id)
@@ -916,7 +935,7 @@ class AttendanceApplication:
             ):
                 existing = self.store.expire_request(request_id, self.clock())
             if existing["status"] == "confirmed":
-                return {**existing["result"], "replayed": True}
+                return self._receipt_with_shift({**existing["result"], "replayed": True})
             if existing["status"] == "abandoned":
                 raise AppError("request_expired", "Lượt trước đã hết hạn. Hãy bắt đầu lượt mới.", 409)
         return self._record_punch(

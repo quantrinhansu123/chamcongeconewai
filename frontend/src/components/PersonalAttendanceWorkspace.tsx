@@ -1,4 +1,4 @@
-import { nextPunch, punchLabel, punchTime, overtimeText } from '../utils/punch'
+import { canStartOvertime, nextPunch, punchLabel, punchTime, overtimeText } from '../utils/punch'
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   Button, InlineNotification, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput,
@@ -85,6 +85,7 @@ export function PersonalAttendanceWorkspace({
     Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 1000)),
   )
 
+  const waitingForShift = next === 'ot_in' && !canStartOvertime(employee, Date.parse(expiresAt) - remainingSeconds * 1000)
   const [start, setStart] = useState(() => shiftDay(today(), -6))
   const [end, setEnd] = useState(today)
   const [records, setRecords] = useState<AttendanceRecord[]>([])
@@ -143,7 +144,7 @@ export function PersonalAttendanceWorkspace({
 
   const handlePunch = useCallback(async (action: PunchAction) => {
     if (punching) return
-    if (action !== next) return
+    if (action !== next || waitingForShift) return
     setPunchingAction(action)
     setPunchError('')
     const controller = new AbortController()
@@ -187,14 +188,18 @@ export function PersonalAttendanceWorkspace({
       if (punchControllerRef.current === controller) punchControllerRef.current = null
       setPunchingAction(null)
     }
-  }, [next, onEndSession, onRefresh, onSessionUpdated, punching, token])
+  }, [next, waitingForShift, onEndSession, onRefresh, onSessionUpdated, punching, token])
 
   const quick = useCallback((days: number) => {
     setStart(shiftDay(today(), -days))
     setEnd(today())
   }, [])
 
-  const punchHint = checkedOut
+  const punchHint = waitingForShift
+    ? employee.overtime_allowed_from
+      ? `Có thể bắt đầu tăng ca từ ${formatTime(employee.overtime_allowed_from)} sau khi đã ra ca.`
+      : 'Chưa tải được giờ kết thúc ca. Vui lòng nhận diện lại hoặc liên hệ quản trị.'
+    : checkedOut
     ? next === 'ot_in' ? 'Chỉ bấm Bắt đầu tăng ca sau giờ kết thúc ca làm việc.'
       : next === 'ot_out' ? 'Đang tăng ca. Nhớ chấm kết thúc trong ngày để được ghi nhận.'
         : 'Đã hoàn tất tăng ca hôm nay.'
@@ -258,7 +263,7 @@ export function PersonalAttendanceWorkspace({
           >
             {punchingAction === 'out' ? 'Đang ghi giờ ra…' : 'Chấm công ra'}
           </Button>
-          {(next === 'ot_in' || next === 'ot_out') && <Button type="button" size="md" disabled={punching}
+          {(next === 'ot_in' || next === 'ot_out') && <Button type="button" size="md" disabled={punching || waitingForShift}
             onClick={() => void handlePunch(next)}>
             {punching ? 'Đang ghi…' : next === 'ot_in' ? 'Bắt đầu tăng ca' : 'Kết thúc tăng ca'}
           </Button>}
