@@ -223,6 +223,8 @@ class Gallery:
                 name=employee["name"],
                 is_arrive=bool(by_person.get(employee["employee_id"], {}).get("arrived_at")),
                 arrived_at=by_person.get(employee["employee_id"], {}).get("arrived_at"),
+                overtime_start=by_person.get(employee["employee_id"], {}).get("overtime_start"),
+                overtime_end=by_person.get(employee["employee_id"], {}).get("overtime_end"),
                 departed_at=by_person.get(employee["employee_id"], {}).get("departed_at"),
                 requires_reenrollment=not employee["compatible"],
                 **({"eco_code": employee["eco_code"]} if employee.get("eco_code") else {}),

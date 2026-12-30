@@ -1,7 +1,7 @@
 import type {
   AttendanceRecords, BatchIdentifyResponse, BatchPunchItemPayload, BatchPunchResponse,
   EmployeeAttendance, EmployeeCreated, EmployeeTimesheet, GalleryStatus, IdentifyResponse, IdentifyStatus, MonthlyTimesheet,
-  PersonalMonthlySummaryResponse, PersonalSessionProfile, PunchAction, RecognitionResponse, RequestStatus, Session,
+  PersonalMonthlySummaryResponse, PersonalSessionProfile, PunchAction, RecognitionResponse, RequestStatus, Session, Schedule,
 } from '../types/face'
 import type { EnrollmentValidation, PoseId, QualityPolicy } from '../enrollment/types'
 
@@ -211,3 +211,9 @@ export async function revokeStation(id: number) {
 export const currentStation = () => localStorage.getItem(DEVICE) && localStorage.getItem(DEVICE + '.id')
 export const saveReview = (employee: string, month: string, data: Omit<import('../types/face').TimeReview,'id'> & {revision:number}) =>
   request(`/api/attendance/timesheet/review?employee_id=${encodeURIComponent(employee)}&month=${month}`, jsonPost(data))
+
+const scheduleUrl = (id: string) => `/api/attendance/schedule?employee_id=${encodeURIComponent(id)}`
+export const getSchedules = (id: string, signal: AbortSignal) =>
+  request<{ defaults: Omit<Schedule, 'effective_from'>; history: Schedule[] }>(scheduleUrl(id), { signal })
+export const saveSchedule = (id: string, schedule: Schedule) =>
+  request<Schedule>(scheduleUrl(id), jsonPost(schedule))

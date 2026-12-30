@@ -1,3 +1,4 @@
+import { nextPunch } from '../utils/punch'
 import { Button, Checkbox, InlineNotification, Tag } from '@carbon/react'
 import { CheckmarkFilled, Close, UserAvatar } from '@carbon/icons-react'
 import type { PunchAction, RecognizedQueueItem } from '../types/face'
@@ -31,6 +32,7 @@ interface RecognizedFaceQueueProps {
   onRemoveItem: (employeeId: string) => void
   onClearAll: () => void
   onPunchIn: () => void
+  onOvertime: (action: 'ot_in' | 'ot_out') => void
   onPunchOut: () => void
 }
 
@@ -45,6 +47,7 @@ export function RecognizedFaceQueue({
   onRemoveItem,
   onClearAll,
   onPunchIn,
+  onOvertime,
   onPunchOut,
 }: RecognizedFaceQueueProps) {
   const checkedItems = singleMode ? items : items.filter(item => item.checked)
@@ -147,7 +150,11 @@ export function RecognizedFaceQueue({
                     <strong className="face-queue-name">{item.employee.name}</strong>
                     <span className="face-queue-meta">
                       <span>{item.employee.employee_id}</span>
-                      {checkedOut ? (
+                      {item.employee.overtime_end ? (
+                        <Tag type="green" size="sm">Xong tăng ca · {formatTime(item.employee.overtime_end)}</Tag>
+                      ) : item.employee.overtime_start ? (
+                        <Tag type="teal" size="sm">Tăng ca từ {formatTime(item.employee.overtime_start)}</Tag>
+                      ) : checkedOut ? (
                         <Tag type="green" size="sm">Đã ra · {formatTime(item.employee.departed_at)}</Tag>
                       ) : checkedIn ? (
                         <Tag type="teal" size="sm">Đã vào · {formatTime(item.employee.arrived_at)}</Tag>
@@ -223,6 +230,15 @@ export function RecognizedFaceQueue({
                 ? `Chấm công ra (${eligibleOutCount})`
                 : 'Chấm công ra'}
           </Button>
+          {(['ot_in', 'ot_out'] as const).map(action => {
+            const count = checkedItems.filter(item => nextPunch(item.employee) === action).length
+            if (!count) return null
+            return <Button key={action} kind="primary" type="button" className="kiosk-action-btn kiosk-btn-green"
+              disabled={punching} onClick={() => onOvertime(action)}>
+              {punchingAction === action ? 'Đang ghi…' : action === 'ot_in' ? 'Bắt đầu tăng ca' : 'Kết thúc tăng ca'}
+              {count > 1 ? ` (${count})` : ''}
+            </Button>
+          })}
           <Button
             kind="tertiary"
             type="button"
@@ -236,7 +252,7 @@ export function RecognizedFaceQueue({
 
         <p className="face-queue-action-hint" role="status">
           {items.length === 0
-            ? 'Hệ thống chỉ ghi công khi bạn bấm Chấm công vào hoặc Chấm công ra.'
+            ? 'Bấm nút xác nhận để ghi giờ vào, ra hoặc tăng ca.'
             : selectedItem
               ? `Đang chọn: ${selectedItem.employee.name} (${selectedItem.employee.employee_id}). Bấm thẻ để mở chi tiết, hoặc Thoát để gỡ hết.`
               : 'Tick checkbox để chấm công hàng loạt, hoặc bấm một thẻ để mở chi tiết cá nhân.'}

@@ -4,11 +4,41 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PublicModel(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Schedule(PublicModel):
+    effective_from: date
+    workday_start: str
+    workday_end: str
+    break_start: str | None
+    break_end: str | None
+    saturday_start: str | None
+    saturday_end: str | None
+
+    @model_validator(mode="after")
+    def valid_hours(self):
+        import re
+        for value in self.model_dump(exclude={"effective_from"}).values():
+            if value is not None and not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
+                raise ValueError("Giờ không hợp lệ.")
+        if self.workday_start >= self.workday_end:
+            raise ValueError("Giờ ra phải sau giờ vào.")
+        if self.break_start is not None or self.break_end is not None:
+            if not (self.break_start and self.break_end and
+                    self.workday_start < self.break_start < self.break_end < self.workday_end):
+                raise ValueError("Giờ nghỉ phải nằm trong ca.")
+        if self.saturday_start is not None or self.saturday_end is not None:
+            if not (self.saturday_start and self.saturday_end and self.saturday_start < self.saturday_end):
+                raise ValueError("Giờ thứ Bảy không hợp lệ.")
+        return self
+
+
+PunchAction = Literal["in", "out", "ot_in", "ot_out"]
 
 
 class EmployeeAttendance(PublicModel):
@@ -18,6 +48,8 @@ class EmployeeAttendance(PublicModel):
     is_arrive: bool
     arrived_at: datetime | None
     departed_at: datetime | None
+    overtime_start: datetime | None = None
+    overtime_end: datetime | None = None
     requires_reenrollment: bool
 
 
@@ -40,6 +72,14 @@ class AttendanceRecord(PublicModel):
     name: str
     arrived_at: datetime
     departed_at: datetime | None
+    overtime_start: datetime | None = None
+    overtime_end: datetime | None = None
+    shift_start: str | None
+    shift_end: str | None
+    late_minutes: int | None
+    early_leave_minutes: int | None
+    work_units: float | None
+    overtime_minutes: int
     status: Literal["working", "completed"]
 
 
@@ -77,7 +117,7 @@ class RecognitionResponse(PublicModel):
     attendance: list[EmployeeAttendance]
     request_id: str
     status: Literal["confirmed", "unmatched"]
-    action: Literal["in", "out"] | None
+    action: PunchAction | None
     replayed: bool
 
 
@@ -144,6 +184,8 @@ class PersonalMonthlySummary(PublicModel):
     incomplete_days: int
     sunday_recorded_days: int
     work_units: float
+    overtime_minutes: int
+    open_overtime: int
     full_workdays: int
     half_workdays: int
     late_days: int
@@ -188,6 +230,8 @@ class MonthlyTimesheetEmployee(PublicModel):
     employee_id: str
     name: str
     work_units: float
+    overtime_minutes: int
+    open_overtime: int
     late_minutes: int
     early_leave_minutes: int
     leave_days: float | None
@@ -199,9 +243,14 @@ class MonthlyTimesheet(PublicModel):
 
 
 class TimesheetDay(PublicModel):
+    overtime_minutes: int
+    shift_start: str | None
+    shift_end: str | None
     attendance_date: date
     arrived_at: datetime
     departed_at: datetime | None
+    overtime_start: datetime | None = None
+    overtime_end: datetime | None = None
     late_minutes: int | None
     early_leave_minutes: int | None
     work_units: float | None
@@ -214,7 +263,7 @@ class EmployeeTimesheet(PublicModel):
 
 class PersonalPunchRequest(PublicModel):
     request_id: UUID
-    action: Literal["in", "out"]
+    action: PunchAction
 
 
 class BatchPunchItem(PublicModel):
@@ -223,7 +272,7 @@ class BatchPunchItem(PublicModel):
 
 
 class BatchPunchRequest(PublicModel):
-    action: Literal["in", "out"]
+    action: PunchAction
     items: list[BatchPunchItem]
 
 
@@ -232,7 +281,7 @@ class BatchPunchItemResult(PublicModel):
     name: str | None
     request_id: str
     status: Literal["confirmed", "skipped", "failed"]
-    action: Literal["in", "out"] | None = None
+    action: PunchAction | None = None
     replayed: bool = False
     attendance: EmployeeAttendance | None = None
     code: str | None = None
@@ -240,7 +289,7 @@ class BatchPunchItemResult(PublicModel):
 
 
 class BatchPunchResponse(PublicModel):
-    action: Literal["in", "out"]
+    action: PunchAction
     results: list[BatchPunchItemResult]
     succeeded_count: int
     skipped_count: int

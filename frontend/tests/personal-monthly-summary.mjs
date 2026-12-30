@@ -549,7 +549,7 @@ test('personal monthly summary implements Mon-Fri/Sat work units, late hours, un
 
     await page.locator('.personal-records-table tbody tr').first().waitFor()
     const historyHeaders = await page.locator('.personal-records-table thead th').allInnerTexts()
-    assert.deepEqual(historyHeaders, ['Ngày', 'Giờ vào', 'Giờ ra', 'Tổng giờ', 'Đi muộn', 'Về sớm', 'Số công', 'Ghi chú'])
+    assert.deepEqual(historyHeaders, ['Ngày', 'Giờ vào', 'Giờ ra', 'Tăng ca', 'Tổng giờ', 'Đi muộn', 'Về sớm', 'Số công', 'Ghi chú'])
 
     const todayRowInitial = page.locator('.personal-records-table tbody tr', { hasText: formatDayVi(today) })
     assert.equal(await todayRowInitial.locator('.history-duration').innerText(), '—')

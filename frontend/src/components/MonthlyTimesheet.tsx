@@ -1,3 +1,5 @@
+import { ScheduleEditor } from './ScheduleEditor'
+import { overtimeText } from '../utils/punch'
 import { useEffect, useRef, useState } from 'react'
 import {
   Button, InlineNotification, TextInput, Modal, Select, SelectItem, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow,
@@ -58,7 +60,7 @@ function TimesheetDetail({ employeeId, month }: { employeeId: string; month: str
       <Table aria-label="Chấm công từng ngày">
         <TableHead>
           <TableRow>
-            {['Ngày', 'Giờ vào', 'Giờ ra', 'Đi muộn', 'Về sớm', 'Số công'].map(label =>
+            {['Ngày', 'Giờ vào', 'Giờ ra', 'Ca làm', 'Tăng ca', 'Đi muộn', 'Về sớm', 'Số công'].map(label =>
               <TableHeader key={label}>{label}</TableHeader>,
             )}
           </TableRow>
@@ -69,6 +71,8 @@ function TimesheetDetail({ employeeId, month }: { employeeId: string; month: str
               <TableCell><time dateTime={day.attendance_date}>{day.attendance_date.split('-').reverse().join('/')}</time></TableCell>
               <TableCell>{punchTime.format(new Date(day.arrived_at))}</TableCell>
               <TableCell>{day.departed_at ? punchTime.format(new Date(day.departed_at)) : '—'}</TableCell>
+              <TableCell>{day.shift_start ? `${day.shift_start}–${day.shift_end}` : 'Ngày nghỉ'}</TableCell>
+              <TableCell>{overtimeText(day)}</TableCell>
               <TableCell>{formatMinutes(day.late_minutes)}</TableCell>
               <TableCell>{formatMinutes(day.early_leave_minutes)}</TableCell>
               <TableCell>{day.work_units === null ? '—' : formatWorkUnitsVi(day.work_units)}</TableCell>
@@ -81,6 +85,7 @@ function TimesheetDetail({ employeeId, month }: { employeeId: string; month: str
 }
 
 type Employee = Timesheet['employees'][number]
+const autoHours = (row: Employee) => Number(((row.overtime_minutes ?? 0) / 60).toFixed(2))
 const reviewFields = [
   ['work_days','Số công'], ['overtime_hours','Tăng ca (giờ)'], ['late_minutes','Đi muộn (phút)'],
   ['early_leave_minutes','Về sớm (phút)'], ['leave_days','Nghỉ phép (ngày)'],
@@ -90,7 +95,7 @@ function ReviewEditor({row, month, onSaved}: {row:Employee; month:string; onSave
   const prev = row.review
   const [values,setValues] = useState({
     work_days: String(prev?.work_days ?? Number(row.work_units.toFixed(2))),
-    overtime_hours: String(prev?.overtime_hours ?? 0),
+    overtime_hours: String(prev?.overtime_hours ?? autoHours(row)),
     late_minutes: String(prev?.late_minutes ?? row.late_minutes),
     early_leave_minutes: String(prev?.early_leave_minutes ?? row.early_leave_minutes),
     leave_days: String(prev?.leave_days ?? row.leave_days ?? 0),
@@ -114,7 +119,12 @@ function ReviewEditor({row, month, onSaved}: {row:Employee; month:string; onSave
   }
   if (!row.eco_code) return <p className="records-note">Chưa liên kết nhân sự ECO. Quản lý cần đối chiếu mã chấm công trong hồ sơ nhân sự.</p>
   return <form className="eco-review" onSubmit={e=>{e.preventDefault(); void save((e.nativeEvent as SubmitEvent).submitter?.id === 'approve-time')}}>
-    <p>Ghi nhận gốc · {formatWorkUnitsVi(row.work_units)} công · Muộn {row.late_minutes} phút · Sớm {row.early_leave_minutes} phút</p>
+    <p>Ghi nhận gốc · {formatWorkUnitsVi(row.work_units)} công · Muộn {row.late_minutes} phút · Sớm {row.early_leave_minutes} phút · Tăng ca {row.overtime_minutes ?? 0} phút</p>
+    {!!row.open_overtime && <InlineNotification kind="warning" title={`${row.open_overtime} ngày thiếu giờ kết thúc tăng ca, chưa cộng giờ`} lowContrast hideCloseButton />}
+    {prev && <Button type="button" kind="ghost" size="sm" onClick={() => setValues({
+      ...values, work_days: row.work_units.toFixed(2), overtime_hours: String(autoHours(row)),
+      late_minutes: String(row.late_minutes), early_leave_minutes: String(row.early_leave_minutes),
+    })}>Lấy lại số liệu chấm công gốc</Button>}
     <div>{reviewFields.map(([key,label])=><TextInput key={key} id={'time-'+key} type="number" labelText={label}
       min={0} max={key.endsWith('minutes') ? 44640 : key === 'overtime_hours' ? 744 : 31}
       step={key.endsWith('minutes') ? 1 : 0.01} value={values[key]} required disabled={busy}
@@ -132,6 +142,8 @@ export function MonthlyTimesheet() {
   const [currentMonth] = useState(currentMonthKey)
   const [month, setMonth] = useState(currentMonth)
   const [employee, setEmployee] = useState<Timesheet['employees'][number] | null>(null)
+  const [schedule, setSchedule] = useState(false)
+  const [notice, setNotice] = useState('')
   const launcherRef = useRef<HTMLButtonElement | null>(null)
   const [result, setResult] = useState<{ month: string; data?: Timesheet; error?: string } | null>(null)
   const months = listSelectableMonths(currentMonth)
@@ -161,13 +173,14 @@ export function MonthlyTimesheet() {
       <div className="panel-header">
         <div>
           <h2 id="timesheet-title">Bảng công theo tháng</h2>
-          <p>Chọn tên nhân viên để đối chiếu, sửa và duyệt công.</p>
+          <p>Chọn tên để duyệt công hoặc chọn Giờ làm việc để cài ca cho từng người.</p>
         </div>
         <Select id="timesheet-month" labelText="Chọn tháng" value={month} onChange={event => setMonth(event.target.value)}>
           {months.map(option => <SelectItem key={option.value} value={option.value} text={option.label} />)}
         </Select>
       </div>
       <div aria-live="polite">
+        {notice && <InlineNotification kind="success" title={notice} lowContrast onCloseButtonClick={() => setNotice('')} />}
         {!selected ? <p className="records-note">Đang tải bảng công…</p> : null}
         {rows?.length === 0 ? <p className="records-note records-empty">Chưa có nhân viên.</p> : null}
       </div>
@@ -181,6 +194,7 @@ export function MonthlyTimesheet() {
               <TableRow>
                 <TableHeader>Mã NV</TableHeader>
                 <TableHeader>Họ và tên</TableHeader>
+                <TableHeader>Giờ làm việc</TableHeader>
                 <TableHeader>Số công</TableHeader>
                 <TableHeader>Số giờ đi muộn</TableHeader>
                 <TableHeader>Số giờ về sớm</TableHeader>
@@ -196,14 +210,27 @@ export function MonthlyTimesheet() {
                   <TableCell data-label="Họ và tên">
                     <Button kind="ghost" size="sm" type="button" aria-haspopup="dialog" onClick={event => {
                       launcherRef.current = event.currentTarget
+                      setSchedule(false)
                       setEmployee(row)
                     }}>{row.name}</Button>
+                  </TableCell>
+                  <TableCell data-label="Giờ làm việc">
+                    <Button kind="ghost" size="sm" type="button" aria-haspopup="dialog"
+                      aria-label={`Giờ làm việc của ${row.name}`} onClick={event => {
+                        launcherRef.current = event.currentTarget
+                        setNotice('')
+                        setSchedule(true)
+                        setEmployee(row)
+                      }}>Giờ làm việc</Button>
                   </TableCell>
                   <TableCell data-label="Số công">{formatWorkUnitsVi(row.review?.work_days ?? row.work_units)}</TableCell>
                   <TableCell data-label="Số giờ đi muộn">{formatLateHoursFromMinutes(row.review?.late_minutes ?? row.late_minutes)}</TableCell>
                   <TableCell data-label="Số giờ về sớm">{formatLateHoursFromMinutes(row.review?.early_leave_minutes ?? row.early_leave_minutes)}</TableCell>
                   <TableCell data-label="Số phép">{row.review ? formatWorkUnitsVi(row.review.leave_days) : row.leave_days === null ? '—' : formatWorkUnitsVi(row.leave_days)}</TableCell>
-                  <TableCell data-label="Tăng ca (giờ)">{row.review?.overtime_hours ?? '—'}</TableCell>
+                  <TableCell data-label="Tăng ca (giờ)">{row.review?.overtime_hours ?? autoHours(row)}
+                    {!!row.open_overtime && <div>Thiếu giờ kết thúc ({row.open_overtime})</div>}
+                    {row.review && row.review.overtime_hours !== autoHours(row) && <div>Gốc {autoHours(row)} giờ</div>}
+                  </TableCell>
                   <TableCell data-label="Duyệt công">{!row.eco_code ? 'Chưa liên kết' : row.review?.approved ? 'Đã duyệt' : row.review ? 'Bản nháp' : 'Chờ duyệt'}</TableCell>
                 </TableRow>
               ))}
@@ -215,18 +242,24 @@ export function MonthlyTimesheet() {
         open={employee !== null}
         passiveModal
         size="lg"
-        modalHeading={employee?.name}
+        modalHeading={schedule ? `Giờ làm việc · ${employee?.name ?? ''}` : employee?.name}
         modalLabel={employee ? `${employee.employee_id} · ${formatMonthLabel(month)}` : undefined}
         closeButtonLabel="Đóng"
         launcherButtonRef={launcherRef}
         onRequestClose={() => setEmployee(null)}
       >
-        {employee && <ReviewEditor row={employee} key={employee.employee_id} month={month} onSaved={()=>{
+        {employee && schedule && <ScheduleEditor key={employee.employee_id} id={employee.employee_id} onSaved={() => {
+          setNotice(`Đã lưu giờ làm việc của ${employee.name}.`)
+          setEmployee(null)
+          setResult(null)
+          setReload(value => value + 1)
+        }} />}
+        {employee && !schedule && <ReviewEditor row={employee} key={employee.employee_id} month={month} onSaved={()=>{
           setEmployee(null)
           setResult(null)
           setReload(v=>v+1)
         }}/>}
-        {employee ? <TimesheetDetail key={`${employee.employee_id}:${month}`} employeeId={employee.employee_id} month={month} /> : null}
+        {employee && !schedule ? <TimesheetDetail key={`${employee.employee_id}:${month}`} employeeId={employee.employee_id} month={month} /> : null}
       </Modal>
     </section>
   )

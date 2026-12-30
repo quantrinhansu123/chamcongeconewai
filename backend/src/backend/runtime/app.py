@@ -37,6 +37,7 @@ from .schemas import (
     MonthlyTimesheet,
     DeviceInput,
     ReviewInput,
+    Schedule,
     PersonalPunchRequest,
     PersonalMonthlySummary,
     PersonalSessionProfile,
@@ -444,6 +445,17 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
                                  payload={"revoked_at": request.app.state.core.clock().isoformat()})
         return {"revoked": True}
 
+    @application.get("/api/attendance/schedule", dependencies=[Depends(admin)])
+    def schedules(current: Annotated[AttendanceApplication, Depends(core)], employee_id: str):
+        return current.employee_schedules(employee_id)
+
+    @application.post("/api/attendance/schedule", dependencies=[Depends(admin)])
+    def schedule(current: Annotated[AttendanceApplication, Depends(core)], employee_id: str, data: Schedule):
+        if current._snapshot_employee(employee_id) is None:
+            raise AppError("employee_not_found", "Không tìm thấy nhân viên.", 404)
+        current.store.save_schedule(employee_id, data.model_dump(mode="json"))
+        return data
+
     @application.post("/api/attendance/timesheet/review", dependencies=[Depends(admin)])
     def review(request: Request, current: Annotated[AttendanceApplication, Depends(core)],
                employee_id: str, month: str, data: ReviewInput):
@@ -506,7 +518,7 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
         current: Annotated[AttendanceApplication, Depends(core)],
         image: Annotated[UploadFile, File()],
         request_id: Annotated[UUID, Form()],
-        action: Annotated[Literal["auto", "in", "out"], Form()] = "auto",
+        action: Annotated[Literal["auto", "in", "out", "ot_in", "ot_out"], Form()] = "auto",
     ):
         return current.recognize(read_images([image])[0][1], str(request_id), action)
 

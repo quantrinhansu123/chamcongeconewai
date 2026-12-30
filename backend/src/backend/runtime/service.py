@@ -83,6 +83,8 @@ class AttendanceApplication:
             is_arrive=bool(row.get("arrived_at")),
             arrived_at=row.get("arrived_at"),
             departed_at=row.get("departed_at"),
+            overtime_start=row.get("overtime_start"),
+            overtime_end=row.get("overtime_end"),
             requires_reenrollment=not employee["compatible"],
         )
 
@@ -108,6 +110,7 @@ class AttendanceApplication:
         rows = self.store.list_attendance_range(start, end, limit + 1, employee_id=employee_id)
         if employee_id is not None:
             rows = [row for row in rows if row["employee_id"] == employee_id]
+        schedules = self.store.schedules(employee_id)
         names = {employee["employee_id"]: employee["name"] for employee in self.gallery.snapshot().employees}
         return dict(
             start=start,
@@ -118,8 +121,7 @@ class AttendanceApplication:
                     attendance_date=row["attendance_date"],
                     employee_id=row["employee_id"],
                     name=names.get(row["employee_id"], row["employee_id"]),
-                    arrived_at=row["arrived_at"],
-                    departed_at=row.get("departed_at"),
+                    **self._day_details(row, schedules.get(row["employee_id"], [])),
                     status="completed" if row.get("departed_at") else "working",
                 )
                 for row in rows[:limit]
@@ -574,7 +576,8 @@ class AttendanceApplication:
             raise AppError(
                 "personal_session_expired", "Phiên nhận diện đã hết hạn. Vui lòng quét khuôn mặt lại.", 401
             )
-        return self._monthly_summary(employee, rows, selected, start_date, end_date, now)
+        return self._monthly_summary(employee, rows, selected, start_date, end_date, now,
+                                     self.store.schedules(session.employee_id).get(session.employee_id, []))
 
     def _timesheet_now(self):
         now = self.clock()
@@ -598,6 +601,7 @@ class AttendanceApplication:
                 break
             offset += len(rows)
         result = []
+        schedules = self.store.schedules()
         reviews = self.store.reviews(selected) if hasattr(self.store, "reviews") else {}
         for employee in employees:
             employee_id = employee["employee_id"]
@@ -606,11 +610,14 @@ class AttendanceApplication:
                     continue
                 if employee.get("termination_date") and employee["termination_date"] < start.isoformat():
                     continue
-            summary = self._monthly_summary(employee, by_employee.get(employee_id, []), selected, start, end, now)
+            summary = self._monthly_summary(employee, by_employee.get(employee_id, []), selected, start, end, now,
+                                            schedules.get(employee_id, []))
             result.append(dict(
                 employee_id=employee_id,
                 name=employee["name"],
                 work_units=summary["work_units"],
+                overtime_minutes=summary["overtime_minutes"],
+                open_overtime=summary["open_overtime"],
                 late_minutes=summary["late_minutes"],
                 early_leave_minutes=summary["early_leave_minutes"],
                 leave_days=None,
@@ -624,35 +631,60 @@ class AttendanceApplication:
         if self._snapshot_employee(employee_id) is None:
             raise AppError("employee_not_found", "Không tìm thấy nhân viên.", 404)
         rows = self.store.list_attendance_range(start.isoformat(), end.isoformat(), 31, employee_id=employee_id)
-        days = []
-        for row in rows:
-            if row["employee_id"] != employee_id:
-                continue
-            day = date.fromisoformat(str(row["attendance_date"]))
-            late, early, work = self._daily_work(day, row)
-            days.append(dict(
-                attendance_date=day,
-                arrived_at=row["arrived_at"],
-                departed_at=row.get("departed_at"),
-                late_minutes=late,
-                early_leave_minutes=early,
-                work_units=self._work_units(work) if work is not None else None,
-            ))
+        history = self.store.schedules(employee_id).get(employee_id, [])
+        days = [dict(attendance_date=row["attendance_date"], **self._day_details(row, history))
+                for row in rows if row["employee_id"] == employee_id]
         return dict(month=selected, days=days)
 
-    def _shift_bounds(self, day: date) -> tuple[time, time] | None:
-        if day.weekday() == 6:
+    def employee_schedules(self, employee_id):
+        if self._snapshot_employee(employee_id) is None:
+            raise AppError("employee_not_found", "Không tìm thấy nhân viên.", 404)
+        return dict(defaults=self._schedule(self._timesheet_now().date(), []),
+                    history=self.store.schedules(employee_id).get(employee_id, []))
+
+    def _schedule(self, day, history):
+        for schedule in history:
+            if schedule["effective_from"] <= day.isoformat():
+                return schedule
+        start, end = self.settings.workday_start, self.settings.workday_end
+        lunch = start < "12:00" and end > "13:00"
+        return dict(workday_start=start, workday_end=end, break_start="12:00" if lunch else None,
+                    break_end="13:00" if lunch else None, saturday_start=self.settings.saturday_start,
+                    saturday_end=self.settings.saturday_end)
+
+    def _shift_bounds(self, day, history):
+        schedule = self._schedule(day, history)
+        if day.weekday() == 6 or (day.weekday() == 5 and not schedule["saturday_start"]):
             return None
-        if day.weekday() == 5:
-            return time.fromisoformat(self.settings.saturday_start), time.fromisoformat(self.settings.saturday_end)
-        return time.fromisoformat(self.settings.workday_start), time.fromisoformat(self.settings.workday_end)
+        prefix = "saturday" if day.weekday() == 5 else "workday"
+        return tuple(time.fromisoformat(schedule[f"{prefix}_{key}"]) for key in ("start", "end"))
+
+    @staticmethod
+    def _overtime(row):
+        if not row.get("overtime_end") or not row.get("overtime_start"):
+            return 0
+        elapsed = datetime.fromisoformat(row["overtime_end"]) - datetime.fromisoformat(row["overtime_start"])
+        return max(0, int(elapsed.total_seconds() // 60))
+
+    def _day_details(self, row, history):
+        day = date.fromisoformat(row["attendance_date"])
+        shift = self._shift_bounds(day, history)
+        late, early, work = self._daily_work(day, row, history)
+        return dict(
+            shift_start=shift[0].strftime("%H:%M") if shift else None,
+            shift_end=shift[1].strftime("%H:%M") if shift else None,
+            arrived_at=row["arrived_at"], departed_at=row.get("departed_at"),
+            overtime_start=row.get("overtime_start"), overtime_end=row.get("overtime_end"),
+            overtime_minutes=self._overtime(row), late_minutes=late, early_leave_minutes=early,
+            work_units=self._work_units(work) if work is not None else None,
+        )
 
     @staticmethod
     def _work_units(minutes: int) -> float:
         return float((Decimal(minutes) / Decimal(480)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
 
-    def _daily_work(self, day: date, row: dict) -> tuple[int | None, int | None, int | None]:
-        shift = self._shift_bounds(day)
+    def _daily_work(self, day: date, row: dict, history) -> tuple[int | None, int | None, int | None]:
+        shift = self._shift_bounds(day, history)
         if shift is None:
             return None, None, None
         tz = ZoneInfo(self.settings.timezone)
@@ -670,9 +702,20 @@ class AttendanceApplication:
             return late, None, 0
         departed = parse_punch(str(row["departed_at"]))
         early = ceil_minutes((datetime.combine(day, shift[1], tzinfo=tz) - departed).total_seconds())
-        return late, early, max(0, (240 if day.weekday() == 5 else 480) - late - early)
+        schedule = self._schedule(day, history)
+        if "effective_from" not in schedule:
+            # Preserve the original calculation on dates before the first custom shift.
+            return late, early, max(0, (240 if day.weekday() == 5 else 480) - late - early)
+        start, end = (datetime.combine(day, t, tzinfo=tz) for t in shift)
+        periods = [(start, end)]
+        if day.weekday() < 5 and schedule["break_start"]:
+            periods = [(start, datetime.combine(day, time.fromisoformat(schedule["break_start"]), tzinfo=tz)),
+                       (datetime.combine(day, time.fromisoformat(schedule["break_end"]), tzinfo=tz), end)]
+        minutes = sum(max(0, int((min(departed, stop) - max(arrived, begin)).total_seconds() // 60))
+                      for begin, stop in periods)
+        return late, early, min(480, minutes)
 
-    def _monthly_summary(self, employee, rows, selected, start_date, end_date, now):
+    def _monthly_summary(self, employee, rows, selected, start_date, end_date, now, history):
         tz = ZoneInfo(self.settings.timezone)
 
         def in_zone(value: datetime) -> datetime:
@@ -698,9 +741,9 @@ class AttendanceApplication:
         early_leave_minutes = 0
         total_work_480 = 0
         for day, row in by_day.items():
-            day_late_min, day_early_min, work = self._daily_work(day, row)
+            day_late_min, day_early_min, work = self._daily_work(day, row, history)
             if day_late_min is None:
-                sunday_recorded_days += 1
+                sunday_recorded_days += int(day.weekday() == 6)
                 continue
             if day_late_min > 0:
                 late_days += 1
@@ -732,7 +775,7 @@ class AttendanceApplication:
             employee_created_date: date | None = created_dt.date()
             created_first_day = employee_created_date
             if created_first_day not in by_day:
-                created_shift = self._shift_bounds(created_first_day)
+                created_shift = self._shift_bounds(created_first_day, history)
                 if created_shift is not None and created_dt.time() > created_shift[1]:
                     created_first_day = created_first_day + timedelta(days=1)
             candidate_start = max(start_date, created_first_day)
@@ -744,7 +787,7 @@ class AttendanceApplication:
         if end_date < today:
             candidate_end = end_date
         else:
-            today_shift = self._shift_bounds(today)
+            today_shift = self._shift_bounds(today, history)
             if today_shift is None:
                 candidate_end = today - timedelta(days=1)
             elif now_time > today_shift[1]:
@@ -757,18 +800,21 @@ class AttendanceApplication:
         eval_days: list[date] = []
         cursor = candidate_start
         while cursor <= candidate_end:
-            if cursor.weekday() != 6:
+            if self._shift_bounds(cursor, history):
                 eval_days.append(cursor)
             cursor += timedelta(days=1)
 
+        schedule = self._schedule(end_date, history)
         return dict(
             month=selected,
+            overtime_minutes=sum(self._overtime(row) for row in by_day.values()),
+            open_overtime=sum(1 for row in by_day.values() if row.get("overtime_start") and not row.get("overtime_end")),
             start=start_date,
             end=end_date,
-            workday_start=self.settings.workday_start,
-            workday_end=self.settings.workday_end,
-            saturday_start=self.settings.saturday_start,
-            saturday_end=self.settings.saturday_end,
+            workday_start=schedule["workday_start"] or "",
+            workday_end=schedule["workday_end"] or "",
+            saturday_start=schedule["saturday_start"] or "",
+            saturday_end=schedule["saturday_end"] or "",
             recorded_days=len(by_day),
             completed_days=completed_days,
             incomplete_days=incomplete_days,
@@ -820,7 +866,12 @@ class AttendanceApplication:
         faces: list[dict],
         distance: float,
     ):
-        now = self.clock()
+        now = self._timesheet_now()
+        if action == "ot_in":
+            history = self.store.schedules(employee_id).get(employee_id, [])
+            shift = self._shift_bounds(now.date(), history)
+            if shift and now.time() < shift[1]:
+                raise AppError("shift_active", f"Chỉ được bắt đầu tăng ca từ {shift[1]:%H:%M}.", 409)
         if action == "out":
             # An explicit check-out is tied to the recognized person; guard against an accidental immediate repeat.
             saved = self.store.get_employee_attendance(now.date().isoformat(), employee_id)

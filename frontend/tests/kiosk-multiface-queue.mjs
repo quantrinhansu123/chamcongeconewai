@@ -218,6 +218,10 @@ test('24/7 always-on camera prioritizes single nearest face, replaces when a clo
       if (body.action === 'in') {
         emp.is_arrive = true
         emp.arrived_at = `${today}T01:10:00Z`
+      } else if (body.action === 'ot_in') {
+        emp.overtime_start = `${today}T10:30:00Z`
+      } else if (body.action === 'ot_out') {
+        emp.overtime_end = `${today}T13:00:00Z`
       } else {
         emp.departed_at = `${today}T10:15:00Z`
       }
@@ -331,6 +335,11 @@ test('24/7 always-on camera prioritizes single nearest face, replaces when a clo
     assert.equal(personalPunchPayloads.length, 1)
     assert.equal(personalPunchPayloads[0].action, 'out')
     assert.equal(personalPunchPayloads[0].session_token, 'tok-nv03-live-session')
+
+    await page.getByRole('button', {name:'Bắt đầu tăng ca', exact:true}).click()
+    await page.getByRole('button', {name:'Kết thúc tăng ca', exact:true}).click()
+    await page.getByText('Đã ghi giờ kết thúc tăng ca', {exact:false}).waitFor()
+    assert.deepEqual(personalPunchPayloads.map(item => item.action), ['out','ot_in','ot_out'])
 
     // 5. Typography & responsive zero overflow across desktop/tablet/mobile.
     await page.evaluate(() => document.fonts.ready)

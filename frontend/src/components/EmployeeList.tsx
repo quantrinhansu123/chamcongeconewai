@@ -73,6 +73,7 @@ export function EmployeeList({ employees, loading, error, onReenroll }: Employee
                 {employee.requires_reenrollment ? <span className="reenrollment-note">Cần cập nhật khuôn mặt</span> : null}
                 {onReenroll ? <Button kind="ghost" size="sm" onClick={() => onReenroll(employee)} aria-label={`Cập nhật khuôn mặt ${employee.name}`}>Cập nhật ảnh</Button> : null}
               </span>
+              {employee.overtime_start && <span>Tăng ca {formatArrival(employee.overtime_start)} – {employee.overtime_end ? formatArrival(employee.overtime_end) : 'đang làm'}</span>}
               <span className={`arrival-time${employee.is_arrive ? ' arrived' : ''}`}>
                 <span><small>Vào ca</small><time dateTime={employee.arrived_at ?? undefined}>{formatArrival(employee.arrived_at)}</time></span>
                 <span><small>Ra ca</small><time dateTime={employee.departed_at ?? undefined}>{formatArrival(employee.departed_at)}</time></span>

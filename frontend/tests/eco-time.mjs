@@ -12,7 +12,7 @@ test('admin reviews linked staff only, approves one revision and revokes a regis
     let stations=[]
     await page.route('**/api/session',route=>route.fulfill({json:{role:'admin',authentication_required:true}}))
     await page.route('**/api/attendance/timesheet?*',route=>{
-      const staff={employee_id:'legacy',name:'Sample',work_units:2.5,late_minutes:7,early_leave_minutes:0,leave_days:null}
+      const staff={employee_id:'legacy',name:'Sample',work_units:2.5,overtime_minutes:150,late_minutes:7,early_leave_minutes:0,leave_days:null}
       return route.fulfill({json:{employees:[staff,{...staff,employee_id:'NV03',eco_code:'NV03',name:'Linked',review}]}})
     })
     await page.route('**/api/attendance/timesheet/employee?*',route=>route.fulfill({json:{days:[]}}))
@@ -27,11 +27,28 @@ test('admin reviews linked staff only, approves one revision and revokes a regis
     })
     await page.goto(new URL('/bang_cong',baseUrl).href)
     const button=name=>page.getByRole('button',{name,exact:true})
+    const defaults = {workday_start:'08:00',workday_end:'17:00',break_start:'12:00',break_end:'13:00',saturday_start:'08:00',saturday_end:'12:00'}
+    let saved
+    await page.route('**/api/attendance/schedule?*',route=>{
+      if(route.request().method()==='GET')return route.fulfill({json:{defaults,history:[]}})
+      saved=route.request().postDataJSON()
+      return route.fulfill({json:saved})
+    })
+    await button('Giờ làm việc của Linked').focus()
+    await page.keyboard.press('Enter')
+    await page.locator('#shift-workday_start').fill('07:00')
+    await page.locator('#shift-workday_end').fill('16:00')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    await button('Lưu giờ làm việc').click()
+    await page.getByText('Đã lưu giờ làm việc của Linked.').waitFor()
+    assert.equal(saved.workday_start,'07:00')
+    assert.equal(saved.workday_end,'16:00')
     await button('Sample').click()
     await page.getByText('Chưa liên kết nhân sự ECO.',{exact:false}).waitFor()
     assert.equal(await page.locator('#approve-time').count(),0)
     await page.keyboard.press('Escape')
     await button('Linked').click()
+    assert.equal(await page.locator('#time-overtime_hours').inputValue(),'2.5')
     await page.locator('#time-overtime_hours').fill('1.5')
     await button('Lưu nháp').click()
     await page.getByText('Bản nháp',{exact:true}).waitFor()

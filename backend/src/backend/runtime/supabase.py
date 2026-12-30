@@ -24,8 +24,11 @@ class SupabaseStore:
 
     def _call(self, method: str, path: str, *, params=None, payload=None):
         try:
+            prefer = "return=representation"
+            if path == "clock_schedules" and method == "POST":
+                prefer += ",resolution=merge-duplicates"
             response = self.client.request(
-                method, "/rest/v1/" + path, params=params, json=payload, headers={"Prefer": "return=representation"}
+                method, "/rest/v1/" + path, params=params, json=payload, headers={"Prefer": prefer}
             )
             if response.status_code == 409 and path == "employees":
                 raise AppError("duplicate_employee", "Tên hoặc mã nhân viên đã tồn tại.", 409)
@@ -99,6 +102,28 @@ class SupabaseStore:
         })
         return rows == [{"employee_id": employee["employee_id"]}]
 
+    def schedules(self, employee_id=None):
+        result = {}
+        offset = 0
+        while True:
+            params = {"order": "employee_id.asc,effective_from.desc", "offset": offset, "limit": 500}
+            if employee_id:
+                params["employee_id"] = f"eq.{employee_id}"
+            rows = self._call("GET", "clock_schedules", params=params)
+            for row in rows:
+                result.setdefault(row["employee_id"], []).append(
+                    {**row["settings"], "effective_from": row["effective_from"]}
+                )
+            if len(rows) < 500:
+                return result
+            offset += len(rows)
+
+    def save_schedule(self, employee_id, data):
+        self._call("POST", "clock_schedules", payload={
+            "employee_id": employee_id, "effective_from": data["effective_from"],
+            "settings": {k: v for k, v in data.items() if k != "effective_from"},
+        })
+
     def reviews(self, month):
         result = {}
         offset = 0
@@ -129,7 +154,7 @@ class SupabaseStore:
             "GET",
             "attendance",
             params={
-                "select": "attendance_date,employee_id,arrived_at,departed_at",
+                "select": "attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end",
                 "attendance_date": f"eq.{day}",
                 "order": "arrived_at.asc",
                 "limit": "1000",
@@ -144,7 +169,7 @@ class SupabaseStore:
             "GET",
             "attendance",
             params=[
-                ("select", "attendance_date,employee_id,arrived_at,departed_at"),
+                ("select", "attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end"),
                 ("attendance_date", f"eq.{day}"),
                 ("employee_id", f"eq.{employee_id}"),
                 ("limit", "1"),
@@ -156,7 +181,7 @@ class SupabaseStore:
 
     def list_attendance_range(self, start, end, limit, *, employee_id=None, offset=0):
         params = [
-            ("select", "attendance_date,employee_id,arrived_at,departed_at"),
+            ("select", "attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end"),
             ("attendance_date", f"gte.{start}"),
             ("attendance_date", f"lte.{end}"),
             ("order", "attendance_date.desc,arrived_at.desc,employee_id.asc"),

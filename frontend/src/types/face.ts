@@ -12,10 +12,22 @@ export interface EmployeeAttendance {
   is_arrive: boolean
   arrived_at: string | null
   departed_at: string | null
+  overtime_start?: string | null
+  overtime_end?: string | null
   requires_reenrollment?: boolean
 }
 
-export type PunchAction = 'in' | 'out'
+export type PunchAction = 'in' | 'out' | 'ot_in' | 'ot_out'
+
+export interface Schedule {
+  effective_from: string
+  workday_start: string
+  workday_end: string
+  break_start: string | null
+  break_end: string | null
+  saturday_start: string | null
+  saturday_end: string | null
+}
 
 export interface AttendanceRecord {
   attendance_date: string
@@ -23,6 +35,14 @@ export interface AttendanceRecord {
   name: string
   arrived_at: string
   departed_at: string | null
+  overtime_start?: string | null
+  overtime_end?: string | null
+  shift_start?: string | null
+  shift_end?: string | null
+  overtime_minutes?: number
+  late_minutes?: number | null
+  early_leave_minutes?: number | null
+  work_units?: number | null
   status: 'working' | 'completed'
 }
 
@@ -150,7 +170,7 @@ export interface RecognitionResponse {
   attendance: EmployeeAttendance[]
   request_id: string
   status: 'confirmed' | 'unmatched'
-  action: 'in' | 'out' | null
+  action: PunchAction | null
   replayed: boolean
 }
 
@@ -206,6 +226,8 @@ export interface MonthlyTimesheet {
     review?: TimeReview | null
     name: string
     work_units: number
+    overtime_minutes?: number
+    open_overtime?: number
     late_minutes: number
     early_leave_minutes: number
     leave_days: number | null
@@ -214,7 +236,7 @@ export interface MonthlyTimesheet {
 
 export interface EmployeeTimesheet {
   month: string
-  days: (Pick<AttendanceRecord, 'attendance_date' | 'arrived_at' | 'departed_at'> & {
+  days: (Omit<AttendanceRecord, 'employee_id' | 'name' | 'status'> & {
     late_minutes: number | null
     early_leave_minutes: number | null
     work_units: number | null
@@ -240,6 +262,8 @@ export interface PersonalMonthlySummaryResponse {
   workday_end: string
   saturday_start: string
   saturday_end: string
+  overtime_minutes?: number
+  open_overtime?: number
   recorded_days: number
   completed_days: number
   incomplete_days: number

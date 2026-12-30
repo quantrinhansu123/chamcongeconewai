@@ -71,7 +71,23 @@ try {
   const abandoned = await scalar('select expire_attendance_request($1,$2) as value', [pendingId, '2026-11-14T08:36:00+07:00'])
   check(abandoned.status, 'abandoned')
   check((await reserve(pendingId, '2026-11-14T08:36:01+07:00', 'auto', 'emp_002')).error.code, 'request_expired')
+  await db.exec('reset role')
+  const ot = await readFile(new URL('../backend/supabase/006_shifts_overtime.sql', import.meta.url), 'utf8')
+  await db.exec(ot)
+  await db.exec(ot)
+  await db.exec('set role service_role')
+  check((await reserve(randomUUID(), '2026-11-14T17:45:00+07:00', 'ot_out')).error.code, 'overtime_required')
+  const start = await reserve(randomUUID(), '2026-11-14T17:45:00+07:00', 'ot_in')
+  check(start.status, 'pending')
+  const started = await complete(start.request_id, null)
+  check(started.attendance[0].departed_at, departed.attendance[0].departed_at)
+  check((await reserve(randomUUID(), '2026-11-14T18:00:00+07:00', 'ot_in')).result.replayed, true)
+  const finish = await reserve(randomUUID(), '2026-11-14T20:15:00+07:00', 'ot_out')
+  const done = await complete(finish.request_id, null)
+  check(await complete(finish.request_id, null), done)
+  check(new Date(done.attendance[0].overtime_end) - new Date(done.attendance[0].overtime_start), 150 * 60000)
   await db.exec('reset role; set role anon')
+  await assert.rejects(() => db.query('select * from public.clock_schedules'), /permission denied/); checks++
   await assert.rejects(() => db.query('select * from public.employees'), /permission denied/); checks++
   await assert.rejects(() => complete(firstId, 'unauthorized'), /permission denied/); checks++
   console.log(`PASS: ${checks} PostgreSQL migration/RPC checks (PGlite, synthetic data).`)

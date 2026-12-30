@@ -1,3 +1,4 @@
+import { overtimeText } from '../utils/punch'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button, InlineNotification, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput,
@@ -29,6 +30,10 @@ function rangeError(start: string, end: string) {
 }
 
 function StatusTag({ record, current }: { record: AttendanceRecord; current: string }) {
+  if (record.overtime_end) return <Tag type="green" size="md">Đã tăng ca</Tag>
+  if (record.overtime_start) return record.attendance_date === current
+    ? <Tag type="cyan" size="md">Đang tăng ca</Tag>
+    : <Tag type="warm-gray" size="md">Thiếu giờ kết thúc</Tag>
   if (record.status === 'completed') return <Tag type="green" size="md">Đã ra ca</Tag>
   return record.attendance_date === current
     ? <Tag type="cyan" size="md">Đang làm việc</Tag>
@@ -38,11 +43,11 @@ function StatusTag({ record, current }: { record: AttendanceRecord; current: str
 function ShiftCells({ record }: { record: AttendanceRecord }) {
   const { attendance_date: date, arrived_at: arrivedAt, departed_at: departedAt } = record
   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
-  const start = weekday === 6 ? DEFAULT_SATURDAY_START : DEFAULT_WORKDAY_START
-  const end = weekday === 6 ? DEFAULT_SATURDAY_END : DEFAULT_WORKDAY_END
-  const scheduled = weekday !== 0
-  const late = scheduled ? `${calculateLateMinutesForRow(date, arrivedAt, start)} phút` : '—'
-  const early = scheduled && departedAt ? `${calculateEarlyLeaveMinutesForRow(date, departedAt, end)} phút` : '—'
+  const start = record.shift_start ?? (weekday === 6 ? DEFAULT_SATURDAY_START : DEFAULT_WORKDAY_START)
+  const end = record.shift_end ?? (weekday === 6 ? DEFAULT_SATURDAY_END : DEFAULT_WORKDAY_END)
+  const scheduled = weekday !== 0 && record.shift_start !== null
+  const late = scheduled ? `${record.late_minutes ?? calculateLateMinutesForRow(date, arrivedAt, start)} phút` : '—'
+  const early = scheduled && departedAt ? `${record.early_leave_minutes ?? calculateEarlyLeaveMinutesForRow(date, departedAt, end)} phút` : '—'
 
   return <>
     <TableCell data-label="Giờ vào chuẩn">{scheduled ? start : '—'}</TableCell>
@@ -140,7 +145,7 @@ export function AttendanceRecordsList({ canChooseDates }: { canChooseDates: bool
       <Table size="lg" aria-label="Danh sách chấm công">
         <TableHead><TableRow>
           <TableHeader>Mã NV</TableHeader><TableHeader>Họ và tên</TableHeader><TableHeader>Ngày</TableHeader>
-          <TableHeader>Giờ vào</TableHeader><TableHeader>Giờ ra</TableHeader>
+          <TableHeader>Giờ vào</TableHeader><TableHeader>Giờ ra</TableHeader><TableHeader>Tăng ca</TableHeader>
           <TableHeader>Giờ vào chuẩn</TableHeader><TableHeader>Giờ ra chuẩn</TableHeader>
           <TableHeader>Đi muộn</TableHeader><TableHeader>Về sớm</TableHeader><TableHeader>Trạng thái</TableHeader>
         </TableRow></TableHead>
@@ -151,6 +156,7 @@ export function AttendanceRecordsList({ canChooseDates }: { canChooseDates: bool
             <TableCell data-label="Ngày"><time dateTime={row.attendance_date}>{formatDay(row.attendance_date)}</time></TableCell>
             <TableCell data-label="Giờ vào"><time dateTime={row.arrived_at}>{formatTime(row.arrived_at)}</time></TableCell>
             <TableCell data-label="Giờ ra">{row.departed_at ? <time dateTime={row.departed_at}>{formatTime(row.departed_at)}</time> : '—'}</TableCell>
+            <TableCell data-label="Tăng ca">{overtimeText(row)}</TableCell>
             <ShiftCells record={row} />
             <TableCell data-label="Trạng thái"><StatusTag record={row} current={current} /></TableCell>
           </TableRow>)}

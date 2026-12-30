@@ -1,3 +1,4 @@
+import { nextPunch, punchLabel, punchTime } from '../utils/punch'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, InlineNotification } from '@carbon/react'
 import { getIdentifyStatus, logoutPersonalSession, submitBatchPunch } from '../services/api'
@@ -297,9 +298,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
     if (punchingAction !== null) return
     const candidates = queueRef.current.filter(item => {
       if (!singleMode && !item.checked) return false
-      return action === 'in'
-        ? !item.employee.is_arrive
-        : item.employee.is_arrive && !item.employee.departed_at
+      return nextPunch(item.employee) === action
     })
     if (candidates.length === 0) return
 
@@ -339,7 +338,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
             cooldownUntilRef.current.set(item.employeeId, now + POST_PUNCH_COOLDOWN_MS)
             confirmedIds.push(item.employeeId)
             const updatedEmployee = res.attendance ?? item.employee
-            const stamp = action === 'out' ? updatedEmployee.departed_at : updatedEmployee.arrived_at
+            const stamp = punchTime(updatedEmployee, action)
             return {
               ...item,
               employee: updatedEmployee,
@@ -347,7 +346,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
               lastPunch: {
                 status: 'confirmed',
                 action,
-                message: `${action === 'out' ? 'Đã ghi giờ ra' : 'Đã ghi giờ vào'}: ${formatTime(stamp)}`,
+                message: `${'Đã ghi ' + punchLabel[action]}: ${formatTime(stamp)}`,
                 at: now,
               },
             }
@@ -394,7 +393,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
         removeQueueItem(empId, false)
       }
 
-      const verb = action === 'out' ? 'giờ ra' : 'giờ vào'
+      const verb = punchLabel[action]
       if (response.succeeded_count > 0 && response.failed_count === 0) {
         const firstConfirmed = response.results.find(r => r.status === 'confirmed')
         setBatchNotice({
@@ -626,6 +625,7 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
               }}
               onClearAll={handleClearAll}
               onPunchIn={() => void handleBatchPunch('in')}
+              onOvertime={action => void handleBatchPunch(action)}
               onPunchOut={() => void handleBatchPunch('out')}
             />
           ) : (

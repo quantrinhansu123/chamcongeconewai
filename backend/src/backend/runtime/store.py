@@ -34,6 +34,8 @@ def public_employee(employee: dict, attendance: dict | None, model_id: str) -> d
         name=employee["name"],
         is_arrive=bool(attendance.get("arrived_at")),
         arrived_at=attendance.get("arrived_at"),
+        overtime_start=attendance.get("overtime_start"),
+        overtime_end=attendance.get("overtime_end"),
         departed_at=attendance.get("departed_at"),
         requires_reenrollment=not bool(templates_for(employee, model_id)),
     )
@@ -75,11 +77,26 @@ class SqliteStore:
                     PRIMARY KEY(attendance_date,employee_id),
                     CHECK(departed_at IS NULL OR julianday(departed_at) >= julianday(arrived_at))
                 );
+                CREATE TABLE IF NOT EXISTS clock_schedules (
+                    employee_id TEXT NOT NULL, effective_from TEXT NOT NULL, settings TEXT NOT NULL,
+                    PRIMARY KEY(employee_id,effective_from)
+                );
+            """)
+            db.execute("BEGIN IMMEDIATE")
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(attendance)")}
+            for field in ("overtime_start", "overtime_end"):
+                if field not in columns:
+                    db.execute(f"ALTER TABLE attendance ADD COLUMN {field} TEXT")
+            previous = db.execute("SELECT sql FROM sqlite_master WHERE name='punch_requests'").fetchone()
+            upgrade = previous and "ot_in" not in previous[0]
+            if upgrade:
+                db.execute("ALTER TABLE punch_requests RENAME TO old_punch_requests")
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS punch_requests (
                     request_id TEXT PRIMARY KEY,
                     employee_id TEXT NOT NULL REFERENCES employees(employee_id),
                     attendance_date TEXT NOT NULL,
-                    action TEXT NOT NULL CHECK(action IN ('in','out')),
+                    action TEXT NOT NULL CHECK(action IN ('in','out','ot_in','ot_out')),
                     status TEXT NOT NULL CHECK(status IN ('pending','confirmed','abandoned')),
                     occurred_at TEXT NOT NULL,
                     created_epoch REAL NOT NULL,
@@ -87,6 +104,11 @@ class SqliteStore:
                     context TEXT NOT NULL,
                     result TEXT
                 );
+            """)
+            if upgrade:
+                db.execute("INSERT INTO punch_requests SELECT * FROM old_punch_requests")
+                db.execute("DROP TABLE old_punch_requests")
+            db.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS one_pending_punch
                     ON punch_requests(employee_id,attendance_date) WHERE status='pending';
             """)
@@ -156,6 +178,21 @@ class SqliteStore:
             )
             return employee
 
+    def schedules(self, employee_id=None):
+        result = {}
+        with self.connection() as db:
+            for row in db.execute(
+                "SELECT * FROM clock_schedules WHERE (? IS NULL OR employee_id=?) ORDER BY effective_from DESC",
+                (employee_id, employee_id),
+            ):
+                result.setdefault(row["employee_id"], []).append(json.loads(row["settings"]))
+        return result
+
+    def save_schedule(self, employee_id, data):
+        with self.connection(write=True) as db:
+            db.execute("INSERT OR REPLACE INTO clock_schedules VALUES(?,?,?)",
+                       (employee_id, data["effective_from"], json.dumps(data)))
+
     def list_attendance(self, day: str) -> list[dict]:
         with self.connection() as db:
             return [
@@ -166,7 +203,7 @@ class SqliteStore:
     def get_employee_attendance(self, day: str, employee_id: str) -> dict | None:
         with self.connection() as db:
             row = db.execute(
-                "SELECT attendance_date,employee_id,arrived_at,departed_at FROM attendance "
+                "SELECT attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end FROM attendance "
                 "WHERE attendance_date=? AND employee_id=?",
                 (day, employee_id),
             ).fetchone()
@@ -178,14 +215,14 @@ class SqliteStore:
         with self.connection() as db:
             if employee_id is not None:
                 rows = db.execute(
-                    "SELECT attendance_date,employee_id,arrived_at,departed_at FROM attendance "
+                    "SELECT attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end FROM attendance "
                     "WHERE employee_id=? AND attendance_date>=? AND attendance_date<=? "
                     "ORDER BY attendance_date DESC, arrived_at DESC LIMIT ? OFFSET ?",
                     (employee_id, start, end, limit, offset),
                 )
             else:
                 rows = db.execute(
-                    "SELECT attendance_date,employee_id,arrived_at,departed_at FROM attendance "
+                    "SELECT attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end FROM attendance "
                     "WHERE attendance_date>=? AND attendance_date<=? "
                     "ORDER BY attendance_date DESC, arrived_at DESC, employee_id LIMIT ? OFFSET ?",
                     (start, end, limit, offset),
@@ -257,7 +294,13 @@ class SqliteStore:
             selected = ("out" if saved else "in") if action == "auto" else action
             if selected == "out" and saved is None:
                 raise AppError("arrival_required", "Chưa có giờ vào hôm nay.")
-            duplicate = bool(saved and ((selected == "in") or saved["departed_at"]))
+            if selected == "ot_in" and (not saved or not saved["departed_at"]):
+                raise AppError("checkout_required", "Cần chấm ra ca trước khi tăng ca.", 409)
+            if selected == "ot_out" and (not saved or not saved["overtime_start"]
+                                         or epoch <= datetime.fromisoformat(saved["overtime_start"]).timestamp()):
+                raise AppError("overtime_required", "Chưa có giờ bắt đầu tăng ca hợp lệ.", 409)
+            field = {"in": "arrived_at", "out": "departed_at", "ot_in": "overtime_start", "ot_out": "overtime_end"}
+            duplicate = bool(saved and saved[field[selected]])
             if (
                 action == "auto"
                 and saved
@@ -311,6 +354,14 @@ class SqliteStore:
                 cursor = db.execute(
                     "INSERT OR IGNORE INTO attendance(attendance_date,employee_id,arrived_at,last_distance,checkin_photo) VALUES(?,?,?,?,?)",
                     (day, emp, at, distance, photo_path),
+                )
+            elif request["action"] in ("ot_in", "ot_out"):
+                field, prior = (("overtime_start", "departed_at") if request["action"] == "ot_in"
+                                else ("overtime_end", "overtime_start"))
+                cursor = db.execute(
+                    f"UPDATE attendance SET {field}=? WHERE attendance_date=? AND employee_id=? "
+                    f"AND {field} IS NULL AND julianday({prior})<=julianday(?)",
+                    (at, day, emp, at),
                 )
             else:
                 cursor = db.execute(

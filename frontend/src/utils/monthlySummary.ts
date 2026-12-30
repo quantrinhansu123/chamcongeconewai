@@ -338,6 +338,7 @@ export function describeAttendanceRecordNote(
   saturdayStart: string = DEFAULT_SATURDAY_START,
   saturdayEnd: string = DEFAULT_SATURDAY_END,
 ): AttendanceRowNoteTag[] {
+  if (record.shift_start === null && dayOfWeekInZone(record.attendance_date) !== 0) return [{ label: 'Ngày nghỉ', type: 'gray' }]
   const dow = dayOfWeekInZone(record.attendance_date)
   const completed = record.status === 'completed' && Boolean(record.departed_at)
   if (dow === 0) {
@@ -350,7 +351,7 @@ export function describeAttendanceRecordNote(
   }
 
   const isSat = dow === 6
-  const lateMin = calculateLateMinutesForRow(
+  const lateMin = record.late_minutes ?? calculateLateMinutesForRow(
     record.attendance_date,
     record.arrived_at,
     isSat ? saturdayStart : workdayStart,
@@ -367,7 +368,7 @@ export function describeAttendanceRecordNote(
     return tags
   }
 
-  const earlyMin = calculateEarlyLeaveMinutesForRow(
+  const earlyMin = record.early_leave_minutes ?? calculateEarlyLeaveMinutesForRow(
     record.attendance_date,
     record.departed_at,
     isSat ? saturdayEnd : workdayEnd,

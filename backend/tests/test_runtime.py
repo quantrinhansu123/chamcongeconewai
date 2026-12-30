@@ -87,6 +87,47 @@ class RuntimeTests(unittest.TestCase):
             files={"image": ("frame.jpg", b"fake", "image/jpeg")},
         )
 
+    def test_shift_and_overtime(self):
+        self.now = self.now.replace(day=16, hour=8, minute=10)
+        employee = self.enroll().json()["employee_id"]
+        url = "/api/attendance/schedule?employee_id=" + employee
+        schedule = dict(effective_from="2026-11-17", workday_start="07:00", workday_end="16:00",
+                        break_start="11:00", break_end="12:00", saturday_start=None, saturday_end=None)
+        self.assertEqual(self.client.post(url, json=dict(schedule, break_start="02:00")).status_code, 422)
+        self.assertEqual(self.client.post(url, json=schedule).status_code, 200)
+        self.assertEqual(self.client.get(url).json()["history"], [schedule])
+        self.assertEqual(self.punch(action="in").status_code, 200)
+        self.now = self.now.replace(hour=16, minute=59)
+        self.assertEqual(self.punch(action="ot_in").json()["code"], "shift_active")
+        self.now = self.now.replace(hour=17, minute=0)
+        self.assertEqual(self.punch(action="ot_in").json()["code"], "checkout_required")
+        self.assertEqual(self.punch(action="out").status_code, 200)
+        self.assertEqual(self.punch(action="ot_out").json()["code"], "overtime_required")
+        self.now = self.now.replace(minute=30)
+        request_id = uuid4()
+        self.assertEqual(self.punch(request_id, "ot_in").status_code, 200)
+        self.assertTrue(self.punch(request_id, "ot_in").json()["replayed"])
+        def monthly():
+            return self.client.get("/api/attendance/timesheet").json()["employees"][0]
+        self.assertEqual(monthly()["open_overtime"], 1)
+        self.assertEqual(monthly()["overtime_minutes"], 0)
+        self.now = self.now.replace(hour=20, minute=0)
+        self.assertEqual(self.punch(action="ot_out").status_code, 200)
+        self.assertTrue(self.punch(action="ot_out").json()["replayed"])
+        self.assertEqual(monthly()["overtime_minutes"], 150)
+        self.now = self.now.replace(day=17, hour=7, minute=5)
+        self.punch(action="in")
+        self.now = self.now.replace(hour=19)
+        self.punch(action="out")
+        result = monthly()
+        self.assertEqual(result["overtime_minutes"], 150)
+        self.assertEqual(result["open_overtime"], 0)
+        self.assertEqual(result["late_minutes"], 15)
+        self.assertEqual(result["work_units"], 1.9688)
+        days = self.client.get("/api/attendance/timesheet/employee?employee_id=" + employee).json()["days"]
+        self.assertEqual([d["shift_start"] for d in days], ["07:00", "08:00"])
+        self.assertEqual([d["overtime_minutes"] for d in days], [0, 150])
+
     def test_eco_station_review_permissions_and_expiring_ticket(self):
         from unittest.mock import Mock
         from backend.runtime.supabase import SupabaseStore
@@ -99,6 +140,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/stations", json={"label":"HN"}).status_code, 401)
         self.client.headers["Authorization"] = "Bearer " + "k"*32
         self.assertEqual(self.client.post(review, json=change).status_code, 403)
+        schedule = "/api/attendance/schedule?employee_id=A"
+        self.assertEqual(self.client.get(schedule).status_code, 403)
+        self.assertEqual(self.client.post(schedule, json={}).status_code, 403)
         fake = Mock(spec=SupabaseStore)
         with patch.object(core, "store", fake):
             self.client.headers["Authorization"] = "Bearer " + "a"*32
@@ -667,7 +711,9 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in history["records"]], ["working", "completed"])
         self.assertFalse(history["truncated"])
         row = history["records"][1]
-        self.assertEqual(set(row), {"attendance_date", "employee_id", "name", "arrived_at", "departed_at", "status"})
+        self.assertEqual(set(row), {"attendance_date", "employee_id", "name", "arrived_at", "departed_at", "status",
+                                    "shift_start", "shift_end", "overtime_start", "overtime_end", "overtime_minutes",
+                                    "late_minutes", "early_leave_minutes", "work_units"})
         self.assertEqual(row["name"], "Nguyễn Kiểm Thử")
         self.assertEqual(self.client.get("/api/attendance/records", params={"start": "2026-11-20", "end": "2026-11-01"}).status_code, 422)
         self.assertEqual(self.client.get("/api/attendance/records", params={"start": "2026-01-01", "end": "2026-12-31"}).status_code, 422)
@@ -988,6 +1034,7 @@ class RuntimeTests(unittest.TestCase):
         bob_hdr = {"X-Employee-Session": bob_token}
 
         expected_alice = {
+            "open_overtime": 0, "overtime_minutes": 0,
             "month": "2026-11",
             "start": "2026-11-01",
             "end": "2026-11-09",

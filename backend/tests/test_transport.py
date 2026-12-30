@@ -63,7 +63,7 @@ class TransportTests(unittest.TestCase):
         request = calls[0]
         self.assertEqual(request.method, "GET")
         self.assertEqual(request.url.params.get_list("attendance_date"), ["gte.2026-11-01", "lte.2026-11-14"])
-        self.assertEqual(request.url.params["select"], "attendance_date,employee_id,arrived_at,departed_at")
+        self.assertEqual(request.url.params["select"], "attendance_date,employee_id,arrived_at,departed_at,overtime_start,overtime_end")
         self.assertEqual(request.url.params["limit"], "501")
 
         self.assertEqual(store.list_attendance_range("2026-11-01", "2026-11-14", 501, employee_id="emp_001"), [])

@@ -939,3 +939,12 @@
   --cds-button-primary-active: #0d442c;
   --cds-focus: #146c46;
 }
+
+.eco-review > .shift-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cds-spacing-05);
+}
+.shift-fields input { min-width: 0; }
+.personal-action-bar { flex-wrap: wrap; }
+.eco-review summary { cursor: pointer; }

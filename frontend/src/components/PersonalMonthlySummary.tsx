@@ -109,6 +109,8 @@ export function PersonalMonthlySummary({
       <div className="personal-summary-header">
         <div className="personal-summary-heading">
           <h4 id="personal-summary-title">Tổng hợp công tháng</h4>
+          {!loading && summary && <p>Tăng ca {summary.overtime_minutes ?? 0} phút
+            {summary.open_overtime ? ` · ${summary.open_overtime} ngày thiếu giờ kết thúc` : ''}</p>}
         </div>
         <div className="personal-summary-controls">
           <Select

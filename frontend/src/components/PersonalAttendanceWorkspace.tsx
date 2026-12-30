@@ -1,3 +1,4 @@
+import { nextPunch, punchLabel, punchTime, overtimeText } from '../utils/punch'
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   Button, InlineNotification, Table, TableBody, TableCell, TableContainer, TableHead, TableHeader, TableRow, Tag, TextInput,
@@ -33,6 +34,7 @@ const dayOfWeek = (value: string) => new Date(`${value}T00:00:00Z`).getUTCDay()
 const formatMinutes = (minutes: number) => minutes > 0 ? `${minutes} phút` : '0 phút'
 
 function dailyWorkUnits(row: AttendanceRecord): number {
+  if (row.work_units !== undefined) return row.work_units ?? 0
   const weekday = dayOfWeek(row.attendance_date)
   if (weekday === 0 || row.status !== 'completed' || !row.departed_at) return 0
   const saturday = weekday === 6
@@ -76,6 +78,7 @@ export function PersonalAttendanceWorkspace({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const checkedIn = employee.is_arrive
   const checkedOut = !!employee.departed_at
+  const next = nextPunch(employee)
   const punching = punchingAction !== null
 
   const [remainingSeconds, setRemainingSeconds] = useState(() =>
@@ -140,8 +143,7 @@ export function PersonalAttendanceWorkspace({
 
   const handlePunch = useCallback(async (action: PunchAction) => {
     if (punching) return
-    if (action === 'in' && checkedIn) return
-    if (action === 'out' && (!checkedIn || checkedOut)) return
+    if (action !== next) return
     setPunchingAction(action)
     setPunchError('')
     const controller = new AbortController()
@@ -185,7 +187,7 @@ export function PersonalAttendanceWorkspace({
       if (punchControllerRef.current === controller) punchControllerRef.current = null
       setPunchingAction(null)
     }
-  }, [checkedIn, checkedOut, onEndSession, onRefresh, onSessionUpdated, punching, token])
+  }, [next, onEndSession, onRefresh, onSessionUpdated, punching, token])
 
   const quick = useCallback((days: number) => {
     setStart(shiftDay(today(), -days))
@@ -193,7 +195,9 @@ export function PersonalAttendanceWorkspace({
   }, [])
 
   const punchHint = checkedOut
-    ? 'Đã hoàn tất 1 lượt vào và 1 lượt ra hôm nay; không thể chấm công thêm.'
+    ? next === 'ot_in' ? 'Chỉ bấm Bắt đầu tăng ca sau giờ kết thúc ca làm việc.'
+      : next === 'ot_out' ? 'Đang tăng ca. Nhớ chấm kết thúc trong ngày để được ghi nhận.'
+        : 'Đã hoàn tất tăng ca hôm nay.'
     : checkedIn
       ? 'Đã ghi giờ vào hôm nay; nút Chấm công vào đã khóa để tránh ghi trùng.'
       : 'Cần chấm công vào trước khi mở nút Chấm công ra (mỗi ngày 1 lượt vào và 1 lượt ra).'
@@ -205,7 +209,9 @@ export function PersonalAttendanceWorkspace({
           <div className="personal-identity">
             <div className="personal-name-row">
               <h2 id="personal-name" ref={headingRef} tabIndex={-1} title={`Xin chào, ${employee.name}`}>Xin chào, {employee.name}</h2>
-              {checkedOut ? <Tag type="green" size="md">Đã ra ca</Tag>
+              {employee.overtime_end ? <Tag type="green" size="md">Đã hoàn tất tăng ca</Tag>
+                : employee.overtime_start ? <Tag type="teal" size="md">Đang tăng ca</Tag>
+                : checkedOut ? <Tag type="green" size="md">Đã ra ca</Tag>
                 : checkedIn ? <Tag type="cyan" size="md">Đang làm việc</Tag>
                   : <Tag type="gray" size="md">Chưa vào ca</Tag>}
             </div>
@@ -225,6 +231,8 @@ export function PersonalAttendanceWorkspace({
                 <dt>Giờ ra</dt>
                 <dd>{employee.departed_at ? <time dateTime={employee.departed_at}>{formatTime(employee.departed_at)}</time> : '—'}</dd>
               </div>
+              {employee.overtime_start && <div><dt>Bắt đầu tăng ca</dt><dd>{formatTime(employee.overtime_start)}</dd></div>}
+              {employee.overtime_end && <div><dt>Kết thúc tăng ca</dt><dd>{formatTime(employee.overtime_end)}</dd></div>}
             </dl>
           </div>
         </div>
@@ -250,6 +258,10 @@ export function PersonalAttendanceWorkspace({
           >
             {punchingAction === 'out' ? 'Đang ghi giờ ra…' : 'Chấm công ra'}
           </Button>
+          {(next === 'ot_in' || next === 'ot_out') && <Button type="button" size="md" disabled={punching}
+            onClick={() => void handlePunch(next)}>
+            {punching ? 'Đang ghi…' : next === 'ot_in' ? 'Bắt đầu tăng ca' : 'Kết thúc tăng ca'}
+          </Button>}
           <Button
             className="personal-exit-button"
             kind="tertiary"
@@ -269,7 +281,7 @@ export function PersonalAttendanceWorkspace({
         {receipt && receipt.attendance.length > 0 ? (
           <div className="attendance-confirmations" aria-live="polite">
             {receipt.attendance.map(item => {
-              const at = receipt.action === 'out' ? item.departed_at : item.arrived_at
+              const at = punchTime(item, receipt.action ?? 'in')
               return (
                 <div className="attendance-confirmation" key={item.employee_id}>
                   <span className="attendance-confirmation-check" aria-hidden="true">
@@ -277,7 +289,7 @@ export function PersonalAttendanceWorkspace({
                   </span>
                   <div className="attendance-confirmation-copy">
                     <strong>{item.name}</strong>
-                    <span>{at ? `${receipt.action === 'out' ? 'Đã ghi giờ ra' : 'Đã ghi giờ vào'}: ${formatTime(at)}` : 'Chưa có giờ chấm công'}</span>
+                    <span>{at ? `${'Đã ghi ' + punchLabel[receipt.action ?? 'in']}: ${formatTime(at)}` : 'Chưa có giờ chấm công'}</span>
                     {receipt.replayed ? <small>Giữ nguyên thời gian đã lưu của lượt chấm công.</small> : null}
                   </div>
                   <span className="attendance-confirmation-badge">Đã lưu</span>
@@ -332,6 +344,7 @@ export function PersonalAttendanceWorkspace({
                   <TableHeader>Ngày</TableHeader>
                   <TableHeader>Giờ vào</TableHeader>
                   <TableHeader>Giờ ra</TableHeader>
+                  <TableHeader>Tăng ca</TableHeader>
                   <TableHeader>Tổng giờ</TableHeader>
                   <TableHeader>Đi muộn</TableHeader>
                   <TableHeader>Về sớm</TableHeader>
@@ -345,9 +358,10 @@ export function PersonalAttendanceWorkspace({
                     <TableCell data-label="Ngày"><time dateTime={row.attendance_date}>{formatDay(row.attendance_date)}</time></TableCell>
                     <TableCell data-label="Giờ vào"><time dateTime={row.arrived_at}>{formatTime(row.arrived_at)}</time></TableCell>
                     <TableCell data-label="Giờ ra">{row.departed_at ? <time dateTime={row.departed_at}>{formatTime(row.departed_at)}</time> : '—'}</TableCell>
+                    <TableCell data-label="Tăng ca">{overtimeText(row)}</TableCell>
                     <TableCell data-label="Tổng giờ"><span className="history-duration">{formatElapsedHoursVi(row.arrived_at, row.departed_at)}</span></TableCell>
-                    <TableCell data-label="Đi muộn">{dayOfWeek(row.attendance_date) === 0 ? '—' : formatMinutes(calculateLateMinutesForRow(row.attendance_date, row.arrived_at))}</TableCell>
-                    <TableCell data-label="Về sớm">{dayOfWeek(row.attendance_date) === 0 || !row.departed_at ? '—' : formatMinutes(calculateEarlyLeaveMinutesForRow(row.attendance_date, row.departed_at, dayOfWeek(row.attendance_date) === 6 ? DEFAULT_SATURDAY_END : DEFAULT_WORKDAY_END))}</TableCell>
+                    <TableCell data-label="Đi muộn">{row.late_minutes === null || dayOfWeek(row.attendance_date) === 0 ? '—' : formatMinutes(row.late_minutes ?? calculateLateMinutesForRow(row.attendance_date, row.arrived_at))}</TableCell>
+                    <TableCell data-label="Về sớm">{row.early_leave_minutes === null || dayOfWeek(row.attendance_date) === 0 || !row.departed_at ? '—' : formatMinutes(row.early_leave_minutes ?? calculateEarlyLeaveMinutesForRow(row.attendance_date, row.departed_at, dayOfWeek(row.attendance_date) === 6 ? DEFAULT_SATURDAY_END : DEFAULT_WORKDAY_END))}</TableCell>
                     <TableCell data-label="Số công">{formatWorkUnitsVi(dailyWorkUnits(row))}</TableCell>
                     <TableCell data-label="Ghi chú">
                       <div className="history-note-tags">
