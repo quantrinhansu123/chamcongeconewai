@@ -94,6 +94,8 @@ test('cancel during initialization releases a late camera and upload fallback st
     await page.getByRole('alert').filter({hasText:'Quyền camera bị từ chối'}).waitFor()
     await page.getByRole('button',{name:'Tải ảnh lên',exact:true}).click()
     await page.locator('input[type=file]').setInputFiles(png)
+    // React creates the preview URL in an effect after the native change event.
+    await page.locator('.upload-previews img').first().waitFor({ state: 'visible' })
     assert.equal(await page.locator('.upload-previews img').count(),1)
     assert.equal(await page.getByRole('button',{name:'Lưu nhân viên',exact:true}).isEnabled(),true)
     assert.deepEqual(errors,[])
