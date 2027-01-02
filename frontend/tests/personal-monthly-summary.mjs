@@ -1091,12 +1091,14 @@ test('opens directly into kiosk view without login, enforces small admin auth fl
     await page.keyboard.press('Tab')
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('header-admin-button')), true)
     await page.keyboard.press('Enter')
-    await page.locator('#admin-access-key').waitFor()
+    await page.locator('#admin-access-key:focus').waitFor({ timeout: 2000 })
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-access-key')
     await page.screenshot({ path: 'node_modules/.cache/personal-summary-preview/admin-modal-1440.png', fullPage: true })
 
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.querySelectorAll('.cds--modal.is-visible').length === 0)
+    // Carbon restores keyboard focus after the closing transition.
+    await page.locator('.header-admin-button:focus').waitFor({ timeout: 2000 })
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('header-admin-button')), true)
 
     await page.keyboard.press('Enter')
