@@ -1,0 +1,91 @@
+name: Publish clock web
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: production-clock-web
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.repository == 'quantrinhansu123/chamcongeconewai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      REV: ${{ github.event.workflow_run.head_sha }}
+      SITE: https://chamcongeco.huybipttv.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          sparse-checkout: deploy
+      - uses: actions/download-artifact@v4
+        with:
+          name: clock-web
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: frontend/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - name: Prepare Cloudflare CLI and headers
+        run: |
+          mkdir "$RUNNER_TEMP/clock-cloudflare"
+          echo '{"private":true}' > "$RUNNER_TEMP/clock-cloudflare/package.json"
+          pnpm --dir "$RUNNER_TEMP/clock-cloudflare" add --ignore-scripts wrangler@4.177.0
+          cp deploy/_headers frontend/dist/_headers
+          echo "$REV" > frontend/dist/clock-release.txt
+      - name: Require current main and healthy API on the same release
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..45}; do
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            [[ "$head" == "$REV" ]] || { echo "Superseded by $head"; exit 0; }
+            if curl --max-time 10 -sS -D - -o /dev/null "$SITE/api/session" |
+                tr -d '\r' | grep -iFx "x-eco-revision: ${REV:0:12}"; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "API did not reach $REV. Keeping current web release."
+          exit 1
+      - name: Deploy only this Worker and verify HTTPS
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ECO_CLOCK_WORKER_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.ECO_CLOCK_ACCOUNT }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          wr="$RUNNER_TEMP/clock-cloudflare/node_modules/.bin/wrangler"
+          old=$("$wr" deployments list --config deploy/web.jsonc --json |
+            jq -er 'max_by(.created_on).versions[] | select(.percentage==100).version_id')
+          "$wr" versions upload -c deploy/web.jsonc --message "$REV" 2>&1 | tee "$RUNNER_TEMP/upload.log"
+          new=$(sed -nE 's/.*Worker Version ID: ([0-9a-f-]{36}).*/\1/p' "$RUNNER_TEMP/upload.log")
+          [[ "$new" =~ ^[a-f0-9-]{36}$ ]]
+          "$wr" versions deploy "$new@100%" --yes -c deploy/web.jsonc --message "$REV"
+          for attempt in {1..10}; do
+            if [[ $(curl --max-time 10 -fsS "$SITE/clock-release.txt") == "$REV" ]] &&
+               [[ $(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' "$SITE/api/session") == 401 ]] &&
+               curl --max-time 10 -fsS "$SITE/" | grep -q '/assets/'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          "$wr" versions deploy "$old@100%" --yes -c deploy/web.jsonc --message "Restore after failed web check"
+          exit 1

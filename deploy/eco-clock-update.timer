@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a verified ECO clock release
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

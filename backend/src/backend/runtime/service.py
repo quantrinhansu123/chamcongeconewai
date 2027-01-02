@@ -916,15 +916,20 @@ class AttendanceApplication:
                     raise AppError(
                         "punch_too_soon", f"Vừa chấm công vào. Vui lòng đợi {wait} giây rồi chấm công ra.", 409
                     )
-        request = self.store.reserve(
-            request_id, employee_id, action, now, model_id, dict(faces=faces, distance=distance)
-        )
-        if request["status"] == "abandoned":
-            raise AppError("request_expired", "Lượt trước đã hết hạn. Hãy bắt đầu lượt mới.", 409)
-        if request["status"] == "confirmed":
-            result = {**request["result"], "replayed": True}
+        if hasattr(self.store, "record_punch"):
+            result = self.store.record_punch(
+                request_id, employee_id, action, now, model_id, dict(faces=faces, distance=distance)
+            )
         else:
-            result = self.store.complete(request_id, None)
+            request = self.store.reserve(
+                request_id, employee_id, action, now, model_id, dict(faces=faces, distance=distance)
+            )
+            if request["status"] == "abandoned":
+                raise AppError("request_expired", "Lượt trước đã hết hạn. Hãy bắt đầu lượt mới.", 409)
+            if request["status"] == "confirmed":
+                result = {**request["result"], "replayed": True}
+            else:
+                result = self.store.complete(request_id, None)
         result = self._receipt_with_shift(result)
         with self._receipt_lock:
             self._receipts[request_id] = (monotonic(), result)
@@ -941,7 +946,10 @@ class AttendanceApplication:
                 if attendance and attendance[0].get("employee_id") != session.employee_id:
                     raise AppError("request_conflict", "Lượt chấm công đã thuộc nhân viên khác.", 409)
                 return {**cached[1], "replayed": True}
-        existing = self.store.get_request(request_id)
+        # For simple in/ot_out actions the atomic reserve already handles prior requests.
+        # Keep the lookup before applying the out/ot_in time guards on a replay.
+        atomic = hasattr(self.store, "record_punch") and action in ("in", "ot_out")
+        existing = None if atomic else self.store.get_request(request_id)
         if existing is not None:
             if existing["employee_id"] != session.employee_id:
                 raise AppError("request_conflict", "Lượt chấm công đã thuộc nhân viên khác.", 409)

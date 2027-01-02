@@ -17,9 +17,14 @@ export function sameTracks(previous: Box[], current: Box[]) {
   return true
 }
 
-export function nextProbe(boxes: Box[] | null, sent: Box[], motion: number, identified: boolean) {
-  if (boxes === null) return identified ? (motion < 1.5 ? 3000 : 1000) : 1500
-  if (!boxes.length) return motion < 3.5 ? Infinity : 2000
+export function nextProbe(boxes: Box[] | null, sent: Box[], motion: number, identified: boolean, wasEmpty = false) {
+  // A missing detector is different from a confirmed empty scene. Slow the fallback
+  // only after the server has also seen no faces. Movement wakes it immediately.
+  if (boxes === null) {
+    if (wasEmpty) return motion < 2 ? 30000 : 2000
+    return identified ? (motion < 1.5 ? 3000 : 1000) : 1500
+  }
+  if (!boxes.length) return motion < 3.5 ? Infinity : 2500
   if (!sameTracks(sent, boxes) || motion >= 12) return 0
   if (!identified) return motion < 3.5 ? 3000 : 900
   return motion < 3.5 ? 12000 : 1500

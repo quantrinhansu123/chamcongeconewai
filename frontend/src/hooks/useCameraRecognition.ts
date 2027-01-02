@@ -113,6 +113,7 @@ export function useCameraRecognition({
   const delayRef = useRef(450)
   const lastServerCallRef = useRef(0)
   const lastAllIdentifiedRef = useRef(false)
+  const serverSawEmpty = useRef(false)
   const sentTracks = useRef<PresenceBox[]>([])
   const lostRef = useRef(onLost)
   useEffect(() => { lostRef.current = onLost }, [onLost])
@@ -440,10 +441,14 @@ export function useCameraRecognition({
     const localFaces = await detectLocalPresence(video)
     if (generation !== generationRef.current || document.hidden || busyRef.current) return
     const sinceRequest = now - lastServerCallRef.current
-    const tracks = localFaces === null ? null : [...localFaces].sort((a, b) =>
+    // Switch to fallback polling if the server saw a person before the local
+    // model loaded, or can see a face the local model has never tracked.
+    const untracked = !sentTracks.current.length && lastAllIdentifiedRef.current
+    const tracks = localFaces === null || (!localFaces.length && untracked) ? null : [...localFaces].sort((a, b) =>
       (b.right - b.left) * (b.bottom - b.top) - (a.right - a.left) * (a.bottom - a.top))
       .slice(0, mode === 'nearest' ? 1 : maxFaces)
-    const change = tracks && sentTracks.current.length && (!sameTracks(sentTracks.current, tracks) || motion >= 12)
+    const change = motion >= 12 || (tracks !== null && sentTracks.current.length > 0 &&
+      !sameTracks(sentTracks.current, tracks))
     if (localFaces) setPresenceCount(localFaces.length)
     if (change && lastAllIdentifiedRef.current) {
       lostRef.current()
@@ -454,7 +459,7 @@ export function useCameraRecognition({
       setRecognitionState('no-face')
       sentTracks.current = []
     }
-    const interval = nextProbe(tracks, sentTracks.current, motion, lastAllIdentifiedRef.current)
+    const interval = nextProbe(tracks, sentTracks.current, motion, lastAllIdentifiedRef.current, serverSawEmpty.current)
     if (interval === Infinity || (lastServerCallRef.current && sinceRequest < interval)) {
       delayRef.current = 300
       return
@@ -492,6 +497,7 @@ export function useCameraRecognition({
       setFrameSize({ width, height })
       setFaces(result.faces)
       setPresenceCount(result.total_detected)
+      serverSawEmpty.current = result.total_detected === 0
       sentTracks.current = tracks ?? []
       if (!result.identified.length) lostRef.current()
 

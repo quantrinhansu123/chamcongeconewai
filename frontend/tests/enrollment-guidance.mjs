@@ -66,7 +66,7 @@ test('all five directions stay at the camera, validation advances one pose and c
         }
       }
     })
-    await page.route('**/src/enrollment/vision.worker.ts*', route => route.fulfill({ contentType: 'application/javascript', body: `
+    await page.route(/\/(?:src\/enrollment\/vision\.worker\.ts|assets\/vision\.worker-[\w-]+\.js)(?:\?.*)?$/, route => route.fulfill({ contentType: 'application/javascript', body: `
       self.onmessage=({data})=>{
         if(data.type==='init'){postMessage({type:'ready',id:data.id});return;}
         data.bitmap?.close();

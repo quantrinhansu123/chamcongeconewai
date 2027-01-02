@@ -17,7 +17,7 @@ export async function fakeTracker(page,{issue=null,faceCount=1,delay=10,readyDel
   }
   await page.addInitScript(attach)
   await page.evaluate(attach)
-  await page.route('**/src/enrollment/vision.worker.ts*',route=>route.fulfill({contentType:'application/javascript',body:`
+  await page.route(/\/(?:src\/enrollment\/vision\.worker\.ts|assets\/vision\.worker-[\w-]+\.js)(?:\?.*)?$/,route=>route.fulfill({contentType:'application/javascript',body:`
     let count=0;
     self.onmessage=({data})=>{
       if(data.type==='init'){setTimeout(()=>postMessage({type:'ready',id:data.id}),${readyDelay});return;}

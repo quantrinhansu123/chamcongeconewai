@@ -150,7 +150,10 @@ describe('Camera probe decisions', () => {
   const other = { ...face, left: 0.5, right: 0.8 }
   test('empty frame, unresolved movement and fallback detector', () => {
     expect(nextProbe([], [], 0, false)).toBe(Infinity)
-    expect(nextProbe([], [], 5, false)).toBe(2000)
+    expect(nextProbe([], [], 5, false)).toBe(2500)
+    expect(nextProbe(null, [], 0, false, true)).toBe(30000)
+    expect(nextProbe(null, [], 8, false, true)).toBe(2000)
+    expect(nextProbe([face], [], 0, false, true)).toBe(0)
     expect(nextProbe(null, [], 4, false)).toBe(1500)
   })
   test('changes in nearest face, number and motion require a fresh result', () => {

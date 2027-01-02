@@ -7,6 +7,7 @@ from datetime import date as Date
 import hmac
 import json
 import logging
+import os
 from pathlib import Path
 from time import perf_counter
 from typing import Annotated, Literal
@@ -173,6 +174,8 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
                 "Referrer-Policy": "no-referrer",
             }
         )
+        if request.url.path == "/api/session" and os.getenv("CLOCK_REVISION"):
+            response.headers["X-Eco-Revision"] = os.environ["CLOCK_REVISION"][:12]
         response.headers["Server-Timing"] = f"total;dur={(perf_counter() - start) * 1000:.1f}"
         logger.info(
             "http_completed | method=%s | route=%s | status=%d | duration_ms=%.1f",

@@ -29,6 +29,7 @@ class PostgresStore(SupabaseStore):
     def __init__(self, dsn, **kwargs):
         pool = ConnectionPool(dsn, min_size=1, max_size=4, timeout=4, max_idle=90,
                               kwargs={"prepare_threshold": None, "connect_timeout": 6, "autocommit": True,
+                                      "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3,
                                       "application_name": "eco-clock"})
         super().__init__(pool, **kwargs)
         self._schedule_lock = Lock()
@@ -130,6 +131,27 @@ class PostgresStore(SupabaseStore):
         if path == "punch_requests":
             return self._list("select * from punch_requests where request_id=%s", params["request_id"][3:])
         raise ValueError("Unknown attendance operation")
+
+    def record_punch(self, request_id, employee_id, action, now, model_id, context):
+        # No camera photo is stored. Run both existing volatile functions in one
+        # transaction, retaining the reservation locks through the final receipt.
+        result = self._rows("""
+            with reservation as materialized (
+                select public.reserve_attendance_request(%s,%s,%s,%s,%s,%s,%s,%s,%s) as r
+            )
+            select case r->>'status'
+                when 'pending' then public.complete_attendance_request(%s,null)
+                when 'confirmed' then (r->'result') || '{"replayed":true}'::jsonb
+                else r end
+            from reservation""",
+            (request_id, employee_id, action, now, now.date(), model_id, Jsonb(context),
+             self.cooldown, self.pending_timeout, request_id))[0]
+        if "error" in result:
+            e = result["error"]
+            raise AppError(e["code"], e["message"], int(e.get("status", 409)))
+        if result.get("status") != "confirmed":
+            raise AppError("request_expired", "Lượt trước đã hết hạn. Hãy bắt đầu lượt mới.", 409)
+        return result
 
     def list_attendance(self, day):
         return self._list("select " + COLUMNS + " from attendance where attendance_date=%s order by arrived_at", day)

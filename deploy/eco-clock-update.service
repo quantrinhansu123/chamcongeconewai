@@ -1,0 +1,17 @@
+[Unit]
+Description=Install verified ECO attendance API from main
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/eco-clock
+ExecStart=/bin/bash /opt/eco-clock/update-api.sh
+UMask=0077
+Nice=12
+TimeoutStartSec=12min
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/eco-clock
+PrivateTmp=true
