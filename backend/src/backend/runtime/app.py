@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException
 from backend.logging_config import configure_logging
 
 from .errors import AppError
+from .monitor import Monitor
 from .photos import LocalPhotos, SupabasePhotos
 from .quality import quality_policy
 from .service import AttendanceApplication, PersonalSession
@@ -87,7 +88,12 @@ class BodyLimit:
 
 def build_core(settings, *, vision=None, store=None, photos=None, clock=None):
     if store is None:
-        if settings.storage_backend == "supabase":
+        if settings.storage_backend == "postgres":
+            from .postgres import PostgresStore
+
+            store = PostgresStore(settings.postgres_url, cooldown=settings.min_punch_interval_seconds,
+                                  pending_timeout=settings.pending_timeout_seconds)
+        elif settings.storage_backend == "supabase":
             client = create_client(settings.supabase_url, settings.supabase_secret_key)
             store = SupabaseStore(
                 client, cooldown=settings.min_punch_interval_seconds, pending_timeout=settings.pending_timeout_seconds
@@ -127,6 +133,7 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
         finally:
             core.close()
 
+    monitor = Monitor()
     application = FastAPI(title="Attendly Attendance API", version="0.2.0", lifespan=lifespan)
 
     @application.exception_handler(AppError)
@@ -151,7 +158,13 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
     @application.middleware("http")
     async def request_headers(request: Request, call_next):
         start = perf_counter()
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            monitor.record(request.url.path, 500, (perf_counter()-start)*1000)
+            raise
+        monitor.record(request.url.path, response.status_code, (perf_counter()-start)*1000,
+                       getattr(request.state, "matched", False))
         response.headers.update(
             {
                 "X-Content-Type-Options": "nosniff",
@@ -185,9 +198,11 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
             return "admin"
         if token.startswith("station_") and len(token) == 72:
             store = request.app.state.core.store
-            if isinstance(store, SupabaseStore) and store._call("GET", "eco_clock_devices", params={
+            devices = isinstance(store, SupabaseStore) and store._call("GET", "eco_clock_devices", params={
                 "select": "id", "digest": "eq." + sha256(token.encode()).hexdigest(), "revoked_at": "is.null", "limit": 1,
-            }):
+            })
+            if devices:
+                request.state.device_id = devices[0]["id"]
                 return "kiosk"
         if settings.kiosk_key and hmac.compare_digest(token.encode(), settings.kiosk_key.encode()):
             return "kiosk"
@@ -268,10 +283,21 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
     def session(current: Annotated[str, Depends(role)]):
         return {
             "role": current,
+            **({"monitoring": True} if settings.storage_backend == "postgres" else {}),
             "authentication_required": bool(settings.admin_key),
             "can_enroll_locally": current == "admin" and local_enrollment,
             **({"can_sync_faces": True} if current == "admin" and not local_enrollment else {}),
         }
+
+    @application.post("/api/station/pulse", dependencies=[Depends(role)])
+    def station_pulse(request: Request, camera: bool):
+        if device := getattr(request.state, "device_id", None):
+            monitor.pulse(device, camera)
+        return {"ok": True}
+
+    @application.get("/api/operations", dependencies=[Depends(admin)])
+    def operations(request: Request):
+        return monitor.snapshot(stations(request))
 
     @application.get("/api/gallery", dependencies=[Depends(admin)], response_model=GalleryStatus)
     def gallery_status(current: Annotated[AttendanceApplication, Depends(core)]):
@@ -310,11 +336,14 @@ def create_app(settings: Settings | None = None, *, vision=None, store=None, pho
 
     @application.post("/api/identify/batch", response_model=BatchIdentifyResponse)
     def identify_batch(
+        request: Request,
         current: Annotated[AttendanceApplication, Depends(core)],
         user: Annotated[str, Depends(role)],
         image: Annotated[UploadFile, File()],
     ):
-        return current.identify_batch(read_images([image])[0][1], user)
+        result = current.identify_batch(read_images([image])[0][1], user)
+        request.state.matched = bool(result["identified"])
+        return result
 
     @application.get("/api/me", response_model=PersonalSessionProfile)
     def personal_profile(

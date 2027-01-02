@@ -302,6 +302,7 @@ class LogoutResponse(PublicModel):
 
 
 class Session(PublicModel):
+    monitoring: bool = False
     role: Literal["admin", "kiosk"]
     authentication_required: bool
     can_enroll_locally: bool

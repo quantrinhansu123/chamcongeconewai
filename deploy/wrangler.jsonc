@@ -1,0 +1,14 @@
+{
+  "name": "chamcongeco",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vpc_services": [{ "binding": "CLOCK", "service_id": "01a2d6bc-86f2-79b2-9fcf-46edf64c20da" }],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "../frontend/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}

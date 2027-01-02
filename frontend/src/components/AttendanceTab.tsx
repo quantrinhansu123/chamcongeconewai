@@ -1,7 +1,7 @@
 import { canStartOvertime, nextPunch, punchLabel, punchTime } from '../utils/punch'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, InlineNotification } from '@carbon/react'
-import { getIdentifyStatus, logoutPersonalSession, submitBatchPunch } from '../services/api'
+import { pulseStation, getIdentifyStatus, logoutPersonalSession, submitBatchPunch } from '../services/api'
 import type {
   EmployeeAttendance,
   IdentifiedPerson,
@@ -33,7 +33,7 @@ const formatTime = (value: string | null) =>
     }).format(new Date(value))
     : '—'
 
-export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
+export function AttendanceTab({ onEnroll, monitor }: { monitor?: boolean; onEnroll?: () => void }) {
   const [status, setStatus] = useState<IdentifyStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [statusError, setStatusError] = useState<string | null>(null)
@@ -232,8 +232,26 @@ export function AttendanceTab({ onEnroll }: { onEnroll?: () => void }) {
     mode,
     maxFaces,
     paused: false,
+    onLost: () => {
+      if (!singleMode) return
+      const current = queueRef.current[0]
+      if (current) removeQueueItem(current.employeeId)
+    },
     onBatchIdentified: handleBatchIdentified,
   })
+
+  useEffect(() => {
+    if (!monitor) return
+    const pulse = () => { void pulseStation(camera.cameraState === 'active' && !document.hidden).catch(() => {}) }
+    const timer = window.setInterval(pulse, 60000)
+    const initial = window.setTimeout(pulse, 800)
+    document.addEventListener('visibilitychange', pulse)
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', pulse)
+    }
+  }, [monitor, camera.cameraState])
 
   // Periodically prune expired personal sessions from the right-hand queue.
   useEffect(() => {

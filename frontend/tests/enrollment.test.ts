@@ -1,3 +1,4 @@
+import { frameQuality, nextProbe } from '../src/utils/recognitionPolicy'
 import { describe, expect, test } from 'bun:test'
 import { CaptureGate, orientationFromMatrix, poseMatches } from '../src/enrollment/pose'
 import { eyeAspectRatio, faceBounds, pixelQuality, qualityIssue as inspectQuality, qualityScore, validatePolicy } from '../src/enrollment/quality'
@@ -141,5 +142,25 @@ describe('optional camera controls',()=>{
       applyConstraints:()=>{calls++;controller.abort();return new Promise<void>(()=>{})}} as unknown as MediaStreamTrack
     await configureCamera(track,controller.signal)
     expect(calls).toBe(1)
+  })
+})
+
+describe('Camera probe decisions', () => {
+  const face = { left: 0.1, right: 0.4, top: 0.25, bottom: 0.6 }
+  const other = { ...face, left: 0.5, right: 0.8 }
+  test('empty frame, unresolved movement and fallback detector', () => {
+    expect(nextProbe([], [], 0, false)).toBe(Infinity)
+    expect(nextProbe([], [], 5, false)).toBe(2000)
+    expect(nextProbe(null, [], 4, false)).toBe(1500)
+  })
+  test('changes in nearest face, number and motion require a fresh result', () => {
+    expect(nextProbe([other], [face], 0, true)).toBe(0)
+    expect(nextProbe([other, face], [face], 0, true)).toBe(0)
+    expect(nextProbe([face], [face], 18, true)).toBe(0)
+    expect(nextProbe([face], [face], 1, true)).toBe(12000)
+    expect(nextProbe([face], [face], 1, false)).toBe(3000)
+  })
+  test('clear frames rank above overexposure', () => {
+    expect(frameQuality(new Uint8ClampedArray(64).fill(128), 4)).toBeGreaterThan(frameQuality(new Uint8ClampedArray(64).fill(255), 4))
   })
 })

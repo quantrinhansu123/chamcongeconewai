@@ -8,6 +8,7 @@ import { ArrowLeft, Locked, Logout } from '@carbon/icons-react'
 import { AttendanceTab } from './components/AttendanceTab'
 import { AttendanceRecordsList } from './components/AttendanceRecordsList'
 import { MonthlyTimesheet } from './components/MonthlyTimesheet'
+import { ClockHealthPanel } from './components/ClockHealthPanel'
 import { Stations } from './components/Stations'
 import { PersonnelList } from './components/PersonnelList'
 import { EnrollmentTab } from './components/EnrollmentTab'
@@ -319,6 +320,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                 <MonthlyTimesheet />
               ) : isAdmin && effectiveTab === 'personnel' ? (
                 <>
+                {session.monitoring && <ClockHealthPanel />}
                 <Stations />
                 <PersonnelList
                   canSync={session.can_sync_faces === true}
@@ -327,7 +329,7 @@ function Workspace({ session, controls }: { session: Session; controls: SessionC
                 />
                 </>
               ) : (
-                <AttendanceTab key={session.role} onEnroll={localEnrollment ? () => navigate('enrollment') : undefined} />
+                <AttendanceTab monitor={session.monitoring && !isAdmin} key={session.role} onEnroll={localEnrollment ? () => navigate('enrollment') : undefined} />
               )}
             </div>
             <footer className="app-footer">

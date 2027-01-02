@@ -11,14 +11,28 @@ import type {
 } from '../types/face'
 import { configureCamera } from '../enrollment/camera'
 
-interface PresenceBox {
-  left: number
-  top: number
-  right: number
-  bottom: number
+import { nextProbe, frameQuality, sameTracks, type Box as PresenceBox } from '../utils/recognitionPolicy'
+
+async function chooseFrame(video: HTMLVideoElement, ctx: CanvasRenderingContext2D, box: PresenceBox) {
+  const { width, height } = ctx.canvas
+  const sample = document.createElement('canvas')
+  sample.width = sample.height = 48
+  const small = sample.getContext('2d', { willReadFrequently: true })
+  if (!small) return
+  const score = (source: HTMLVideoElement | HTMLCanvasElement, w: number, h: number) => {
+    small.drawImage(source, box.left * w, box.top * h, (box.right - box.left) * w,
+      (box.bottom - box.top) * h, 0, 0, 48, 48)
+    return frameQuality(small.getImageData(0, 0, 48, 48).data, 48)
+  }
+  const first = score(ctx.canvas, width, height)
+  await new Promise(resolve => setTimeout(resolve, 45))
+  if (video.readyState >= 2 && video.videoWidth && score(video, video.videoWidth, video.videoHeight) >= first) {
+    ctx.drawImage(video, 0, 0, width, height)
+  }
 }
 
 interface UseCameraRecognitionOptions {
+  onLost: () => void
   recognitionEnabled: boolean
   autoStart?: boolean
   mode?: RecognitionMode
@@ -79,6 +93,7 @@ export function useCameraRecognition({
   mode = 'nearest',
   maxFaces = 1,
   paused = false,
+  onLost,
   onBatchIdentified,
 }: UseCameraRecognitionOptions) {
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -98,7 +113,9 @@ export function useCameraRecognition({
   const delayRef = useRef(450)
   const lastServerCallRef = useRef(0)
   const lastAllIdentifiedRef = useRef(false)
-  const lastFaceCountRef = useRef(0)
+  const sentTracks = useRef<PresenceBox[]>([])
+  const lostRef = useRef(onLost)
+  useEffect(() => { lostRef.current = onLost }, [onLost])
   const onBatchIdentifiedRef = useRef(onBatchIdentified)
 
   const workerRef = useRef<Worker | null>(null)
@@ -161,6 +178,9 @@ export function useCameraRecognition({
     prevLumaRef.current = null
     sentLumaRef.current = null
     lastServerCallRef.current = 0
+    sentTracks.current = []
+    if (lastAllIdentifiedRef.current) lostRef.current()
+    lastAllIdentifiedRef.current = false
     releaseWakeLock()
   }, [releaseWakeLock])
 
@@ -252,7 +272,7 @@ export function useCameraRecognition({
       delayRef.current = 450
       reconnectBackoffRef.current = 2500
       lastAllIdentifiedRef.current = false
-      lastFaceCountRef.current = 0
+      sentTracks.current = []
       setCameraState('active')
       setRecognitionState('no-face')
       void acquireWakeLock()
@@ -420,40 +440,23 @@ export function useCameraRecognition({
     const localFaces = await detectLocalPresence(video)
     if (generation !== generationRef.current || document.hidden || busyRef.current) return
     const sinceRequest = now - lastServerCallRef.current
-    const nextMatchMs = motion < 3.5 ? 6000 : (mode === 'nearest' ? 1500 : 2200)
-
-    if (localFaces !== null) {
-      setPresenceCount(localFaces.length)
-      if (localFaces.length === 0) {
-        lastAllIdentifiedRef.current = false
-        lastFaceCountRef.current = 0
-        // Empty stationary room: send 0 requests to backend to keep 24/7 operation lightweight.
-        if (motion < 3.5) {
-          setFaces([])
-          setRecognitionState('no-face')
-          delayRef.current = 350
-          return
-        }
-        // Motion without MediaPipe face (e.g., masked/backlit entry): cautious low-rate probe.
-        if (lastServerCallRef.current && sinceRequest < 1800) {
-          delayRef.current = 350
-          return
-        }
-      } else if (
-        lastAllIdentifiedRef.current &&
-        localFaces.length === lastFaceCountRef.current &&
-        sinceRequest < nextMatchMs
-      ) {
-        // Keep watching locally and react quickly to a change in the scene.
-        delayRef.current = 350
-        return
-      }
-    } else if (lastServerCallRef.current && (
-      (lastFaceCountRef.current === 0 && (motion < 1.5 || sinceRequest < 1500)) ||
-      (lastAllIdentifiedRef.current && sinceRequest < nextMatchMs)
-    )) {
-      // No periodic uploads from a stationary, empty kiosk without MediaPipe.
-      delayRef.current = 400
+    const tracks = localFaces === null ? null : [...localFaces].sort((a, b) =>
+      (b.right - b.left) * (b.bottom - b.top) - (a.right - a.left) * (a.bottom - a.top))
+      .slice(0, mode === 'nearest' ? 1 : maxFaces)
+    const change = tracks && sentTracks.current.length && (!sameTracks(sentTracks.current, tracks) || motion >= 12)
+    if (localFaces) setPresenceCount(localFaces.length)
+    if (change && lastAllIdentifiedRef.current) {
+      lostRef.current()
+      lastAllIdentifiedRef.current = false
+    }
+    if (tracks?.length === 0) {
+      setFaces([])
+      setRecognitionState('no-face')
+      sentTracks.current = []
+    }
+    const interval = nextProbe(tracks, sentTracks.current, motion, lastAllIdentifiedRef.current)
+    if (interval === Infinity || (lastServerCallRef.current && sinceRequest < interval)) {
+      delayRef.current = 300
       return
     }
 
@@ -473,6 +476,8 @@ export function useCameraRecognition({
       const context = canvas.getContext('2d')
       if (!context) throw new Error('Trình duyệt không thể xử lý ảnh camera.')
       context.drawImage(video, 0, 0, width, height)
+      if (tracks?.length === 1) await chooseFrame(video, context, tracks[0])
+      if (generation !== generationRef.current || document.hidden || controller.signal.aborted) return
       const blob = await new Promise<Blob | null>(resolve =>
         canvas.toBlob(resolve, 'image/jpeg', mode === 'multi' ? 0.82 : 0.85),
       )
@@ -482,12 +487,13 @@ export function useCameraRecognition({
       lastServerCallRef.current = performance.now()
       sentLumaRef.current = prevLumaRef.current
       const result = await identifyFacesBatch(blob, controller.signal)
-      if (generation !== generationRef.current) return
+      if (generation !== generationRef.current || controller.signal.aborted || document.hidden) return
 
       setFrameSize({ width, height })
       setFaces(result.faces)
       setPresenceCount(result.total_detected)
-      lastFaceCountRef.current = result.total_detected
+      sentTracks.current = tracks ?? []
+      if (!result.identified.length) lostRef.current()
 
       if (result.identified.length > 0) {
         const thumbnails = new Map<string, string | null>()
@@ -522,6 +528,8 @@ export function useCameraRecognition({
       if (generation !== generationRef.current || controller.signal.aborted) return
       const api = err instanceof ApiError ? err : null
       lastServerCallRef.current = 0
+      lastAllIdentifiedRef.current = false
+      lostRef.current()
       setError(
         api && [0, 502, 503, 504].includes(api.status)
           ? 'Máy chủ đang khởi động lại hoặc bận. Camera vẫn bật và sẽ tự thử lại…'
@@ -540,7 +548,7 @@ export function useCameraRecognition({
       if (activeRequestRef.current === controller) activeRequestRef.current = null
       busyRef.current = false
     }
-  }, [detectLocalPresence, measureFrameMotion, mode, paused, recognitionEnabled, stopCamera])
+  }, [detectLocalPresence, measureFrameMotion, mode, maxFaces, paused, recognitionEnabled, stopCamera])
 
   // Auto-start 24/7 camera when attendance tab is ready and user hasn't paused it.
   useEffect(() => {
@@ -554,6 +562,11 @@ export function useCameraRecognition({
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
+        activeRequestRef.current?.abort()
+        sentTracks.current = []
+        lastAllIdentifiedRef.current = false
+        lastServerCallRef.current = 0
+        lostRef.current()
         if (visibilityCheckTimerRef.current !== null) {
           window.clearTimeout(visibilityCheckTimerRef.current)
           visibilityCheckTimerRef.current = null

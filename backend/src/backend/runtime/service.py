@@ -75,8 +75,10 @@ class AttendanceApplication:
             max_identify_faces=1 if self.settings.recognition_mode == "nearest" else self.settings.max_identify_faces,
         )
 
-    def _overtime_from(self, employee_id, day):
-        history = self.store.schedules(employee_id).get(employee_id, [])
+    def _overtime_from(self, employee_id, day, *, display=False):
+        history = (self.store.schedule_for_display(employee_id)
+                   if display and hasattr(self.store, "schedule_for_display")
+                   else self.store.schedules(employee_id).get(employee_id, []))
         shift = self._shift_bounds(day, history)
         return datetime.combine(day, shift[1] if shift else time.min, tzinfo=ZoneInfo(self.settings.timezone))
 
@@ -98,7 +100,7 @@ class AttendanceApplication:
             employee_id=employee["employee_id"],
             name=employee["name"],
             is_arrive=bool(row.get("arrived_at")),
-            overtime_allowed_from=self._overtime_from(employee["employee_id"], self._timesheet_now().date())
+            overtime_allowed_from=self._overtime_from(employee["employee_id"], self._timesheet_now().date(), display=True)
             if row.get("departed_at") and not row.get("overtime_start") else None,
             arrived_at=row.get("arrived_at"),
             departed_at=row.get("departed_at"),
@@ -416,6 +418,10 @@ class AttendanceApplication:
         seen_employee_ids: set[str] = set()
         has_spoof = False
 
+        active_rows = None
+        if hasattr(self.store, "active_attendance"):
+            matched = {key for key, _ in batch_matches if key}
+            active_rows = self.store.active_attendance(today, matched)
         for idx, face in enumerate(analyzed_faces):
             top, right, bottom, left = face.location
             loc_dict = dict(top=top, right=right, bottom=bottom, left=left)
@@ -458,7 +464,16 @@ class AttendanceApplication:
                 continue
 
             employee_id, distance = match_by_index.get(idx, (None, None))
-            employee = self._eligible_employee(employee_id, snapshot) if employee_id else None
+            if active_rows is None:
+                employee = self._eligible_employee(employee_id, snapshot) if employee_id else None
+            else:
+                employee = self._snapshot_employee(employee_id) if employee_id else None
+                row = active_rows.get(employee_id)
+                if (not employee or not row or not employee["compatible"] or not employee["active"]
+                        or self.gallery.snapshot() is not snapshot
+                        or row["eco_code"] != employee["eco_code"]
+                        or row["face_updated_at"] != employee["face_updated_at"]):
+                    employee = None
             if employee is None:
                 faces_out.append(
                     dict(
@@ -485,7 +500,8 @@ class AttendanceApplication:
             if employee["employee_id"] in seen_employee_ids:
                 continue
             seen_employee_ids.add(employee["employee_id"])
-            row = self.store.get_employee_attendance(today, employee["employee_id"])
+            row = (active_rows[employee_id] if active_rows is not None
+                   else self.store.get_employee_attendance(today, employee["employee_id"]))
             public_emp = self._public_employee_attendance(employee, row)
             session_face = dict(
                 employee_id=employee["employee_id"],

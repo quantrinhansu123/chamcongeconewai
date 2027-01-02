@@ -7,7 +7,7 @@ cropping follows MiniVision (Apache-2.0). See THIRD_PARTY_NOTICES.md.
 from dataclasses import dataclass
 from io import BytesIO
 import logging
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import perf_counter
 import warnings
 
@@ -184,6 +184,15 @@ class Vision:
         self.dimensions = 512 if settings.engine == "insightface" else 128
         self.ready = False
         self._lock = Lock()
+        self._slots = BoundedSemaphore(3)  # One model, at most two waiting frames
+
+    def _acquire(self):
+        if not self._slots.acquire(blocking=False):
+            return False
+        if self._lock.acquire(timeout=0.30):
+            return True
+        self._slots.release()
+        return False
 
     def warm_up(self):
         import onnxruntime as ort
@@ -352,7 +361,7 @@ class Vision:
         """Analyze nearest face (mode='nearest') or up to N closest faces in one batched pass (mode='multi')."""
         if not self.ready:
             raise AppError("models_unavailable", "Bộ nhận diện chưa sẵn sàng.", 503)
-        if not self._lock.acquire(timeout=0.15):
+        if not self._acquire():
             raise AppError("busy", "Trạm đang xử lý. Vui lòng giữ mặt trong khung hình.", 429)
         stages: dict[str, float] = {}
 
@@ -488,6 +497,7 @@ class Vision:
             return BatchAnalysis(image, tuple(final_faces), stages, total_detected=len(ranked))
         finally:
             self._lock.release()
+            self._slots.release()
             logger.info("vision_batch_completed | mode=%s | stages_ms=%s", mode, stages)
 
     def _embedding(self, image, box, landmarks):
@@ -508,7 +518,7 @@ class Vision:
     def analyze(self, raw: bytes, *, liveness: bool = True) -> Analysis:
         if not self.ready:
             raise AppError("models_unavailable", "Bộ nhận diện chưa sẵn sàng.", 503)
-        if not self._lock.acquire(timeout=0.05):
+        if not self._acquire():
             raise AppError("busy", "Trạm đang xử lý. Vui lòng giữ mặt trong khung hình.", 429)
         stages = {}
 
@@ -547,6 +557,7 @@ class Vision:
             return Analysis(image, (Face((top, right, bottom, left), embedding),), stages, quality)
         finally:
             self._lock.release()
+            self._slots.release()
             logger.info("vision_completed | stages_ms=%s", stages)
 
     def liveness_score(self, image, box):

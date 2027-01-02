@@ -1,0 +1,52 @@
+name: eco-clock
+x-runtime: &runtime
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  read_only: true
+  logging:
+    driver: json-file
+    options: {max-size: "8m", max-file: "3"}
+services:
+  connector:
+    <<: *runtime
+    image: cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate run --token-file /run/tunnel.token
+    volumes:
+      - ./tunnel.token:/run/tunnel.token:ro
+    mem_limit: 128m
+    cpus: 0.35
+  api:
+    <<: *runtime
+    image: eco-clock-api:${CLOCK_REVISION:?Specify a release}
+    network_mode: service:connector
+    command: uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --no-proxy-headers
+    init: true
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 128
+    tmpfs:
+      - /data:uid=10001,gid=10001,size=8m
+      - /tmp:uid=10001,gid=10001,size=128m
+    env_file: api.env
+    environment:
+      APP_ENV: production
+      STORAGE_BACKEND: postgres
+      PGSSLROOTCERT: /run/prod-ca.crt
+      FACE_PUBLIC_KIOSK: "false"
+      FACE_LOG_LEVEL: WARNING
+      FACE_MODEL_DIR: /models
+      FACE_DATA_DIR: /data
+      FACE_TIMEZONE: Asia/Ho_Chi_Minh
+      FACE_RECOGNITION_MODE: nearest
+      FACE_CPU_THREADS: "${CLOCK_THREADS:-1}"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      CLOCK_REVISION: "${CLOCK_REVISION}"
+    volumes:
+      - ./prod-ca.crt:/run/prod-ca.crt:ro
+      - models:/models:ro
+volumes:
+  models:
+    external: true
+    name: eco-clock-models

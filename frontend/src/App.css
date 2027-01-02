@@ -948,3 +948,7 @@
 .shift-fields input { min-width: 0; }
 .personal-action-bar { flex-wrap: wrap; }
 .eco-review summary { cursor: pointer; }
+
+.eco-clock-health { display: grid; gap: 1rem; overflow-wrap: anywhere; }
+.eco-clock-tiles { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .75rem; }
+.eco-clock-tiles strong { display: block; font-size: 1.5rem; padding-block: .5rem; }

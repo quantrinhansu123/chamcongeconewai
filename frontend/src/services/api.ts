@@ -217,3 +217,11 @@ export const getSchedules = (id: string, signal: AbortSignal) =>
   request<{ defaults: Omit<Schedule, 'effective_from'>; history: Schedule[] }>(scheduleUrl(id), { signal })
 export const saveSchedule = (id: string, schedule: Schedule) =>
   request<Schedule>(scheduleUrl(id), jsonPost(schedule))
+
+export type ClockHealth = {
+  requests: number; matches: number; recognitions: number; busy: number; p95: number | null; mean: number | null
+  version: string; started: string; memory_mb: number | null; load: number | null; disk_free: number; disk_percent: number
+  stations: Array<{ id: number; label: string; online: boolean; camera: boolean; seen: string | null }>
+}
+export const getClockHealth = () => request<ClockHealth>('/api/operations')
+export const pulseStation = (active: boolean) => request('/api/station/pulse?camera=' + active, { method: 'POST' })

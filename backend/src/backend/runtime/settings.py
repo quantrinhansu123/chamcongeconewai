@@ -61,6 +61,7 @@ class Settings:
     saturday_end: str = "12:00"
     admin_key: str = ""
     kiosk_key: str = ""
+    postgres_url: str = ""
     supabase_url: str = ""
     supabase_secret_key: str = ""
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
@@ -79,8 +80,8 @@ class Settings:
             raise ValueError("APP_ENV must be development or production")
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
             raise ValueError("FACE_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
-        if self.storage_backend not in {"sqlite", "supabase"}:
-            raise ValueError("STORAGE_BACKEND must be sqlite or supabase; import CSV first")
+        if self.storage_backend not in {"sqlite", "supabase", "postgres"}:
+            raise ValueError("STORAGE_BACKEND must be sqlite, supabase or postgres; import CSV first")
         if self.engine not in {"insightface", "dlib"}:
             raise ValueError("FACE_ENGINE must be insightface or dlib")
         for name in ("cosine_threshold", "recognition_margin", "liveness_threshold"):
@@ -134,6 +135,8 @@ class Settings:
             raise ValueError("API keys must be ASCII without whitespace")
         if "*" in self.cors_origins:
             raise ValueError("Use explicit FACE_CORS_ORIGINS")
+        if self.storage_backend == "postgres" and not self.postgres_url:
+            raise ValueError("Postgres requires CLOCK_DATABASE_URL")
         if self.storage_backend == "supabase" and (
             not self.supabase_url.startswith("https://") or not self.supabase_secret_key
         ):
@@ -183,6 +186,7 @@ class Settings:
             saturday_end=value("FACE_SATURDAY_END", d.saturday_end),
             admin_key=value("FACE_ADMIN_API_KEY", ""),
             kiosk_key=value("FACE_KIOSK_API_KEY", ""),
+            postgres_url=value("CLOCK_DATABASE_URL", ""),
             supabase_url=value("SUPABASE_URL", ""),
             supabase_secret_key=value("SUPABASE_SECRET_KEY", ""),
             cors_origins=tuple(
