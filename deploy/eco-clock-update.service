@@ -6,6 +6,7 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/eco-clock
+Environment=HOME=/opt/eco-clock DOCKER_CONFIG=/opt/eco-clock/.docker
 ExecStart=/bin/bash /opt/eco-clock/update-api.sh
 UMask=0077
 Nice=12
